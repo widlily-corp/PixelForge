@@ -325,21 +325,36 @@ public class UXPolishAndStatusFeedbackTests
     }
 
     [Fact]
-    public void Layer_IsRenaming_NotifiesPropertyChanged()
+    public void LayerItemViewModel_IsRenaming_NotifiesPropertyChanged_AndSyncsWithLayerViewModel()
     {
         // Arrange
-        var layer = new Layer("Background", 16, 16);
+        var canvas = new PixelCanvas(16, 16);
+        var undoRedo = new UndoRedoService();
+        using var lvm = new LayerViewModel(canvas, undoRedo);
+
+        lvm.LayerItems.Should().HaveCount(1);
+        lvm.HasNoLayers.Should().BeFalse();
+        var item = lvm.LayerItems[0];
+        lvm.ActiveLayerItem.Should().BeSameAs(item);
+
         bool notified = false;
-        layer.PropertyChanged += (s, e) =>
+        item.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(Layer.IsRenaming)) notified = true;
+            if (e.PropertyName == nameof(LayerItemViewModel.IsRenaming))
+            {
+                notified = true;
+            }
         };
 
         // Act & Assert
-        layer.IsRenaming.Should().BeFalse();
-        layer.IsRenaming = true;
+        item.IsRenaming.Should().BeFalse();
+        item.IsRenaming = true;
         notified.Should().BeTrue();
-        layer.IsRenaming.Should().BeTrue();
+        item.IsRenaming.Should().BeTrue();
+
+        item.Name = "RenamedLayer";
+        canvas.Layers[0].Name.Should().Be("RenamedLayer");
+        typeof(Layer).GetProperty("IsRenaming").Should().BeNull("IsRenaming must not exist on Core Layer model");
     }
 
     [Fact]

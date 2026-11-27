@@ -34,7 +34,6 @@
         </Style>
         <!-- Toolbar Tool Button Style -->
         <Style Selector="Button.tool-btn">
-            <Setter Property="Focusable" Value="False" />
             <Setter Property="Width" Value="40" />
             <Setter Property="Height" Value="40" />
             <Setter Property="Padding" Value="0" />
@@ -88,7 +87,6 @@
 
         <!-- Stepper Size Buttons -->
         <Style Selector="Button.size-btn">
-            <Setter Property="Focusable" Value="False" />
             <Setter Property="Width" Value="19" />
             <Setter Property="Height" Value="20" />
             <Setter Property="Padding" Value="0" />
@@ -120,7 +118,6 @@
 
         <!-- Quick Size Preset Button Style -->
         <Style Selector="Button.size-preset-btn">
-            <Setter Property="Focusable" Value="False" />
             <Setter Property="Width" Value="22" />
             <Setter Property="Height" Value="22" />
             <Setter Property="Padding" Value="0" />
@@ -165,7 +162,6 @@
 
         <!-- Context Bar & Tool Option ToggleButton Style -->
         <Style Selector="ToggleButton.context-toggle-btn, ToggleButton.tool-opt-btn">
-            <Setter Property="Focusable" Value="False" />
             <Setter Property="Height" Value="26" />
             <Setter Property="Padding" Value="6,2" />
             <Setter Property="CornerRadius" Value="6" />
@@ -217,7 +213,6 @@
 
         <!-- Status Bar Capsule Button Style -->
         <Style Selector="Button.status-capsule-btn">
-            <Setter Property="Focusable" Value="False" />
             <Setter Property="CornerRadius" Value="11" />
             <Setter Property="Background" Value="{DynamicResource SurfaceCardBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
@@ -254,7 +249,6 @@
 
         <!-- Status Bar Capsule Toggle Style -->
         <Style Selector="ToggleButton.status-capsule-toggle">
-            <Setter Property="Focusable" Value="False" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
@@ -297,7 +291,6 @@
 
         <!-- Quick Action Icon Button Style -->
         <Style Selector="Button.action-btn, ToggleButton.action-btn">
-            <Setter Property="Focusable" Value="False" />
             <Setter Property="Height" Value="30" />
             <Setter Property="Padding" Value="8,4" />
             <Setter Property="CornerRadius" Value="4" />
@@ -353,7 +346,6 @@
 
         <!-- Quick Action Icon Toggle Button Style -->
         <Style Selector="ToggleButton.action-toggle-btn">
-            <Setter Property="Focusable" Value="False" />
             <Setter Property="Height" Value="30" />
             <Setter Property="Width" Value="32" />
             <Setter Property="Padding" Value="0" />
@@ -436,7 +428,6 @@
 
         <!-- Inspector Card Header ToggleButton Style -->
         <Style Selector="ToggleButton.inspector-card-header">
-            <Setter Property="Focusable" Value="False" />
             <Setter Property="Height" Value="26" />
             <Setter Property="Padding" Value="6,2" />
             <Setter Property="CornerRadius" Value="6" />
@@ -513,47 +504,47 @@
     <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
         <!-- 1. Top MenuBar -->
         <Border Grid.Row="0" Background="{DynamicResource SurfacePanelBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
-            <Menu Height="28">
+            <Menu Height="28" IsEnabled="{Binding !IsBusy}">
                 <!-- File Menu -->
                 <MenuItem Header="{Binding Loc[Menu_File]}">
-                    <MenuItem Name="MenuNew" Header="{Binding Loc[Menu_New]}" HotKey="Ctrl+N" />
-                    <MenuItem Header="{Binding Loc[Menu_Open]}" HotKey="Ctrl+O" Command="{Binding OpenProjectCommand}" />
-                    <MenuItem Name="MenuRecentFiles" Header="{Binding Loc[Menu_RecentFiles]}">
-                        <MenuItem Header="{Binding Loc[Menu_NoRecentFiles]}" IsVisible="{Binding !HasRecentProjects}" IsEnabled="False" />
-                        <MenuItem Name="MenuClearRecent" Header="{Binding Loc[Menu_ClearRecentFiles]}" Command="{Binding ClearRecentProjectsCommand}" IsVisible="{Binding HasRecentProjects}" />
-                    </MenuItem>
-                    <MenuItem Header="{Binding Loc[Menu_Save]}" HotKey="Ctrl+S" Command="{Binding SaveProjectCommand}" />
-                    <MenuItem Header="{Binding Loc[Menu_SaveAs]}" HotKey="Ctrl+Shift+S" Command="{Binding SaveProjectAsCommand}" />
+                    <MenuItem Name="MenuNew" Header="{Binding Loc[Menu_New]}" InputGesture="Ctrl+N" />
+                    <MenuItem Header="{Binding Loc[Menu_Open]}" InputGesture="Ctrl+O" Command="{Binding OpenProjectCommand}" />
+                    <MenuItem Name="MenuRecentFiles" Header="{Binding Loc[Menu_RecentFiles]}" />
+                    <MenuItem Header="{Binding Loc[Menu_Save]}" InputGesture="Ctrl+S" Command="{Binding SaveProjectCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_SaveAs]}" InputGesture="Ctrl+Shift+S" Command="{Binding SaveProjectAsCommand}" />
                     <Separator />
                     <MenuItem Header="{Binding Loc[Menu_ExportPng]}" Command="{Binding ExportPngCommand}" />
                     <MenuItem Header="{Binding Loc[Menu_ExportBmp]}" Command="{Binding ExportBmpCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_ExportGif]}" Command="{Binding ExportGifCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_ExportSpritesheet]}" Command="{Binding ExportSpritesheetCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_ExportPngSequence]}" Command="{Binding ExportPngSequenceCommand}" />
                     <Separator />
                     <MenuItem Header="{Binding Loc[Menu_AssociateFiles]}" Command="{Binding RegisterFileAssociationCommand}" />
                     <Separator />
                     <MenuItem Name="MenuSettingsFile" Header="{Binding Loc[Menu_Settings]}" Command="{Binding OpenSettingsCommand}" />
                     <Separator />
-                    <MenuItem Name="MenuExit" Header="{Binding Loc[Menu_Exit]}" HotKey="Alt+F4" />
+                    <MenuItem Name="MenuExit" Header="{Binding Loc[Menu_Exit]}" InputGesture="Alt+F4" />
                 </MenuItem>
 
                 <!-- Edit Menu -->
                 <MenuItem Header="{Binding Loc[Menu_Edit]}">
-                    <MenuItem Header="{Binding Loc[Menu_Undo]}" HotKey="Ctrl+Z" Command="{Binding HistoryViewModel.UndoCommand}" />
-                    <MenuItem Header="{Binding Loc[Menu_Redo]}" HotKey="Ctrl+Y" Command="{Binding HistoryViewModel.RedoCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_Undo]}" InputGesture="Ctrl+Z" Command="{Binding HistoryViewModel.UndoCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_Redo]}" InputGesture="Ctrl+Y" Command="{Binding HistoryViewModel.RedoCommand}" />
                     <Separator />
-                    <MenuItem Header="{Binding Loc[Menu_Cut]}" HotKey="Ctrl+X" Command="{Binding CutCommand}" />
-                    <MenuItem Header="{Binding Loc[Menu_Copy]}" HotKey="Ctrl+C" Command="{Binding CopyCommand}" />
-                    <MenuItem Header="{Binding Loc[Menu_Paste]}" HotKey="Ctrl+V" Command="{Binding PasteCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_Cut]}" InputGesture="Ctrl+X" Command="{Binding CutCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_Copy]}" InputGesture="Ctrl+C" Command="{Binding CopyCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_Paste]}" InputGesture="Ctrl+V" Command="{Binding PasteCommand}" />
                     <Separator />
-                    <MenuItem Header="{Binding Loc[Menu_SelectAll]}" HotKey="Ctrl+A" Command="{Binding SelectAllCommand}" />
-                    <MenuItem Header="{Binding Loc[Menu_Deselect]}" HotKey="Ctrl+D" Command="{Binding DeselectCommand}" />
-                    <MenuItem Header="{Binding Loc[Menu_DeleteSelection]}" HotKey="Delete" Command="{Binding DeleteSelectionOrClearLayerCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_SelectAll]}" InputGesture="Ctrl+A" Command="{Binding SelectAllCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_Deselect]}" InputGesture="Ctrl+D" Command="{Binding DeselectCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_DeleteSelection]}" InputGesture="Delete" Command="{Binding DeleteSelectionOrClearLayerCommand}" />
                     <Separator />
-                    <MenuItem Name="MenuSettingsEdit" Header="{Binding Loc[Menu_Settings]}" HotKey="Ctrl+OemComma" Command="{Binding OpenSettingsCommand}" />
+                    <MenuItem Name="MenuSettingsEdit" Header="{Binding Loc[Menu_Settings]}" InputGesture="Ctrl+OemComma" Command="{Binding OpenSettingsCommand}" />
                 </MenuItem>
 
                 <!-- Canvas Menu -->
                 <MenuItem Header="{Binding Loc[Menu_Canvas]}">
-                    <MenuItem Name="MenuResizeCanvas" Header="{Binding Loc[Menu_ResizeCanvas]}" HotKey="Ctrl+Alt+C" />
+                    <MenuItem Name="MenuResizeCanvas" Header="{Binding Loc[Menu_ResizeCanvas]}" InputGesture="Ctrl+Alt+C" />
                     <Separator />
                     <MenuItem Header="{Binding Loc[Menu_LayerTransform]}">
                         <MenuItem Header="{Binding Loc[Menu_FlipLayerH]}" Command="{Binding FlipActiveLayerHorizontalCommand}" />
@@ -587,28 +578,28 @@
                         <Separator />
                         <MenuItem Header="{Binding Loc[Menu_ColorRamp]}" Command="{Binding OpenColorRampDialogCommand}" />
                         <Separator />
-                        <MenuItem Header="{Binding Loc[Menu_TiledMode]}" HotKey="F10" Command="{Binding ToggleTiledModeCommand}" />
+                        <MenuItem Header="{Binding Loc[Menu_TiledMode]}" InputGesture="F10" Command="{Binding ToggleTiledModeCommand}" />
 
                     </MenuItem>
                 </MenuItem>
 
                 <!-- View Menu -->
                 <MenuItem Header="{Binding Loc[Menu_View]}">
-                    <MenuItem Header="{Binding Loc[Menu_Grid]}" HotKey="Ctrl+G" Command="{Binding CanvasViewModel.ToggleGridCommand}" />
-                    <MenuItem Header="{Binding Loc[Menu_TileGrid]}" HotKey="Ctrl+Shift+G" Command="{Binding CanvasViewModel.ToggleTileGridCommand}">
+                    <MenuItem Header="{Binding Loc[Menu_Grid]}" InputGesture="Ctrl+G" Command="{Binding CanvasViewModel.ToggleGridCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_TileGrid]}" InputGesture="Ctrl+Shift+G" Command="{Binding CanvasViewModel.ToggleTileGridCommand}">
                         <MenuItem.Icon>
                             <PathIcon Data="{DynamicResource IconTileGrid}" Width="14" Height="14" />
                         </MenuItem.Icon>
                     </MenuItem>
                     <MenuItem Header="{Binding Loc[Menu_SymmetryX]}" Command="{Binding CanvasViewModel.ToggleSymmetryXCommand}" />
                     <MenuItem Header="{Binding Loc[Menu_SymmetryY]}" Command="{Binding CanvasViewModel.ToggleSymmetryYCommand}" />
-                    <MenuItem Header="{Binding Loc[Menu_TiledMode]}" HotKey="F10" Command="{Binding ToggleTiledModeCommand}" />
-                    <MenuItem Header="{Binding Loc[Menu_ToggleTimeline]}" HotKey="Tab" Command="{Binding TimelineViewModel.ToggleCollapseCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_TiledMode]}" InputGesture="F10" Command="{Binding ToggleTiledModeCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_ToggleTimeline]}" InputGesture="F4" Command="{Binding TimelineViewModel.ToggleCollapseCommand}" />
 
                     <Separator />
-                    <MenuItem Header="{Binding Loc[Menu_ZoomIn]}" HotKey="Ctrl+Add" Command="{Binding CanvasViewModel.ZoomInCommand}" />
-                    <MenuItem Header="{Binding Loc[Menu_ZoomOut]}" HotKey="Ctrl+Subtract" Command="{Binding CanvasViewModel.ZoomOutCommand}" />
-                    <MenuItem Header="{Binding Loc[Menu_ResetZoom]}" HotKey="Ctrl+D0" Command="{Binding CanvasViewModel.ResetZoomCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_ZoomIn]}" InputGesture="Ctrl+Add" Command="{Binding CanvasViewModel.ZoomInCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_ZoomOut]}" InputGesture="Ctrl+Subtract" Command="{Binding CanvasViewModel.ZoomOutCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_ResetZoom]}" InputGesture="Ctrl+D0" Command="{Binding CanvasViewModel.ResetZoomCommand}" />
                     <Separator />
                     <MenuItem Name="MenuToggleTheme" Header="{Binding Loc[Menu_ToggleTheme]}" />
                     <Separator />
@@ -620,7 +611,7 @@
 
                 <!-- Help Menu -->
                 <MenuItem Header="{Binding Loc[Menu_Help]}">
-                    <MenuItem Name="MenuHotkeys" Header="{Binding Loc[Menu_Hotkeys]}" HotKey="F1" Command="{Binding OpenHotkeysDialogCommand}" />
+                    <MenuItem Name="MenuHotkeys" Header="{Binding Loc[Menu_Hotkeys]}" InputGesture="F1" Command="{Binding OpenHotkeysDialogCommand}" />
                     <MenuItem Header="{Binding Loc[Menu_CheckUpdates]}" Command="{Binding CheckForUpdatesCommand}" />
                     <Separator />
                     <MenuItem Name="MenuAbout" Header="{Binding Loc[Menu_About]}" />
@@ -633,16 +624,20 @@
             <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto">
                 <!-- 1. File Shortcuts & Quick Export -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4">
-                    <Button Name="QuickNewButton" Classes="action-btn" ToolTip.Tip="{Binding Loc[Tip_NewCanvas]}">
+                    <Button Name="QuickNewButton" Classes="action-btn" ToolTip.Tip="{Binding Loc[Tip_NewCanvas]}"
+                            AutomationProperties.Name="{Binding Loc[Tip_NewCanvas]}">
                         <PathIcon Data="{DynamicResource IconNewFile}" Width="16" Height="16" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </Button>
-                    <Button Name="QuickResizeButton" Classes="action-btn" ToolTip.Tip="{Binding Loc[Tip_ResizeCanvas]}">
+                    <Button Name="QuickResizeButton" Classes="action-btn" ToolTip.Tip="{Binding Loc[Tip_ResizeCanvas]}"
+                            AutomationProperties.Name="{Binding Loc[Tip_ResizeCanvas]}">
                         <PathIcon Data="{DynamicResource IconCrop}" Width="16" Height="16" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </Button>
-                    <Button Classes="action-btn" Command="{Binding OpenProjectCommand}" ToolTip.Tip="{Binding Loc[Tip_OpenProject]}">
+                    <Button Classes="action-btn" Command="{Binding OpenProjectCommand}" ToolTip.Tip="{Binding Loc[Tip_OpenProject]}"
+                            AutomationProperties.Name="{Binding Loc[Tip_OpenProject]}">
                         <PathIcon Data="{DynamicResource IconFolderOpen}" Width="16" Height="16" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </Button>
-                    <Button Classes="action-btn" Command="{Binding SaveProjectCommand}" ToolTip.Tip="{Binding Loc[Tip_SaveProject]}">
+                    <Button Classes="action-btn" Command="{Binding SaveProjectCommand}" ToolTip.Tip="{Binding Loc[Tip_SaveProject]}"
+                            AutomationProperties.Name="{Binding Loc[Tip_SaveProject]}">
                         <PathIcon Data="{DynamicResource IconSave}" Width="16" Height="16" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </Button>
                 </StackPanel>
@@ -651,15 +646,19 @@
 
                 <!-- 2. Quick Export Dropdown -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
-                    <Button Classes="action-btn" ToolTip.Tip="{Binding Loc[Tip_QuickExport]}">
+                    <Button Classes="action-btn" ToolTip.Tip="{Binding Loc[Tip_QuickExport]}"
+                            AutomationProperties.Name="{Binding Loc[Tip_QuickExport]}">
                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                             <PathIcon Data="{DynamicResource IconExport}" Width="15" Height="15" Foreground="{DynamicResource TextPrimaryBrush}" />
-                            <TextBlock Text="▾" FontSize="9" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="▾" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                         </StackPanel>
                         <Button.Flyout>
                             <MenuFlyout Placement="Bottom">
                                 <MenuItem Header="{Binding Loc[Menu_ExportPng]}" Command="{Binding ExportPngCommand}" />
                                 <MenuItem Header="{Binding Loc[Menu_ExportBmp]}" Command="{Binding ExportBmpCommand}" />
+                                <MenuItem Header="{Binding Loc[Menu_ExportGif]}" Command="{Binding ExportGifCommand}" />
+                                <MenuItem Header="{Binding Loc[Menu_ExportSpritesheet]}" Command="{Binding ExportSpritesheetCommand}" />
+                                <MenuItem Header="{Binding Loc[Menu_ExportPngSequence]}" Command="{Binding ExportPngSequenceCommand}" />
                             </MenuFlyout>
                         </Button.Flyout>
                     </Button>
@@ -669,10 +668,12 @@
 
                 <!-- 3. History (Undo/Redo) -->
                 <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4">
-                    <Button Classes="action-btn" Command="{Binding HistoryViewModel.UndoCommand}" ToolTip.Tip="{Binding Loc[Tip_Undo]}">
+                    <Button Classes="action-btn" Command="{Binding HistoryViewModel.UndoCommand}" ToolTip.Tip="{Binding Loc[Tip_Undo]}"
+                            AutomationProperties.Name="{Binding Loc[Tip_Undo]}">
                         <PathIcon Data="{DynamicResource IconUndo}" Width="16" Height="16" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </Button>
-                    <Button Classes="action-btn" Command="{Binding HistoryViewModel.RedoCommand}" ToolTip.Tip="{Binding Loc[Tip_Redo]}">
+                    <Button Classes="action-btn" Command="{Binding HistoryViewModel.RedoCommand}" ToolTip.Tip="{Binding Loc[Tip_Redo]}"
+                            AutomationProperties.Name="{Binding Loc[Tip_Redo]}">
                         <PathIcon Data="{DynamicResource IconRedo}" Width="16" Height="16" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </Button>
                 </StackPanel>
@@ -681,13 +682,16 @@
 
                 <!-- 4. Quick Layer Transforms (Flip H, Flip V, Rotate CW) -->
                 <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="3">
-                    <Button Classes="action-btn" Command="{Binding FlipActiveLayerHorizontalCommand}" ToolTip.Tip="{Binding Loc[Tip_FlipH]}">
+                    <Button Classes="action-btn" Command="{Binding FlipActiveLayerHorizontalCommand}" ToolTip.Tip="{Binding Loc[Tip_FlipH]}"
+                            AutomationProperties.Name="{Binding Loc[Tip_FlipH]}">
                         <PathIcon Data="{DynamicResource IconFlipH}" Width="15" Height="15" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </Button>
-                    <Button Classes="action-btn" Command="{Binding FlipActiveLayerVerticalCommand}" ToolTip.Tip="{Binding Loc[Tip_FlipV]}">
+                    <Button Classes="action-btn" Command="{Binding FlipActiveLayerVerticalCommand}" ToolTip.Tip="{Binding Loc[Tip_FlipV]}"
+                            AutomationProperties.Name="{Binding Loc[Tip_FlipV]}">
                         <PathIcon Data="{DynamicResource IconFlipV}" Width="15" Height="15" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </Button>
-                    <Button Classes="action-btn" Command="{Binding RotateActiveLayerCWCommand}" ToolTip.Tip="{Binding Loc[Tip_RotateCW]}">
+                    <Button Classes="action-btn" Command="{Binding RotateActiveLayerCWCommand}" ToolTip.Tip="{Binding Loc[Tip_RotateCW]}"
+                            AutomationProperties.Name="{Binding Loc[Tip_RotateCW]}">
                         <PathIcon Data="{DynamicResource IconRotateCW}" Width="14" Height="14" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </Button>
                 </StackPanel>
@@ -698,38 +702,44 @@
                 <StackPanel Grid.Column="8" Orientation="Horizontal" Spacing="4">
                     <ToggleButton Name="GridToggle" IsChecked="{Binding CanvasViewModel.ShowGrid, Mode=TwoWay}"
                                   Classes="action-toggle-btn"
-                                  ToolTip.Tip="{Binding Loc[Tip_Grid]}">
+                                  ToolTip.Tip="{Binding Loc[Tip_Grid]}"
+                                  AutomationProperties.Name="{Binding Loc[Tip_Grid]}">
                         <PathIcon Data="{DynamicResource IconGrid}" Width="15" Height="15" />
                     </ToggleButton>
 
                     <ToggleButton Name="SymXToggle" IsChecked="{Binding CanvasViewModel.ShowSymmetryX, Mode=TwoWay}"
                                   Classes="action-toggle-btn"
-                                  ToolTip.Tip="{Binding Loc[Tip_SymX]}">
+                                  ToolTip.Tip="{Binding Loc[Tip_SymX]}"
+                                  AutomationProperties.Name="{Binding Loc[Tip_SymX]}">
                         <PathIcon Data="{DynamicResource IconSymmetryX}" Width="15" Height="15" />
                     </ToggleButton>
 
                     <ToggleButton Name="SymYToggle" IsChecked="{Binding CanvasViewModel.ShowSymmetryY, Mode=TwoWay}"
                                   Classes="action-toggle-btn"
-                                  ToolTip.Tip="{Binding Loc[Tip_SymY]}">
+                                  ToolTip.Tip="{Binding Loc[Tip_SymY]}"
+                                  AutomationProperties.Name="{Binding Loc[Tip_SymY]}">
                         <PathIcon Data="{DynamicResource IconSymmetryY}" Width="15" Height="15" />
                     </ToggleButton>
 
                     <ToggleButton Name="TiledToggle" IsChecked="{Binding IsTiledMode, Mode=TwoWay}"
                                   Classes="action-toggle-btn"
-                                  ToolTip.Tip="{Binding Loc[Tip_Tiled]}">
+                                  ToolTip.Tip="{Binding Loc[Tip_Tiled]}"
+                                  AutomationProperties.Name="{Binding Loc[Tip_Tiled]}">
                         <PathIcon Data="{DynamicResource IconTiled}" Width="15" Height="15" />
                     </ToggleButton>
 
                     <ToggleButton Name="TileGridToggle" IsChecked="{Binding CanvasViewModel.ShowTileGrid, Mode=TwoWay}"
                                   Classes="action-toggle-btn"
-                                  ToolTip.Tip="{Binding Loc[Tip_TileGrid]}">
+                                  ToolTip.Tip="{Binding Loc[Tip_TileGrid]}"
+                                  AutomationProperties.Name="{Binding Loc[Tip_TileGrid]}">
                         <PathIcon Data="{DynamicResource IconTileGrid}" Width="15" Height="15" />
                     </ToggleButton>
 
                     <Separator Width="1" Height="18" Margin="3,0" Background="{DynamicResource BorderSubtleBrush}" />
 
                     <!-- Smart Tools FX Button -->
-                    <Button Classes="action-btn" ToolTip.Tip="{Binding Loc[Tip_SmartTools]}">
+                    <Button Classes="action-btn" ToolTip.Tip="{Binding Loc[Tip_SmartTools]}"
+                            AutomationProperties.Name="{Binding Loc[Tip_SmartTools]}">
                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                             <PathIcon Data="{DynamicResource IconMagicWand}" Width="14" Height="14" Foreground="{DynamicResource AccentPrimaryBrush}" />
                             <TextBlock Text="FX" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentPrimaryBrush}" VerticalAlignment="Center" />
@@ -749,22 +759,26 @@
 
                 <!-- 6. Zoom Controls & Theme Toggle -->
                 <StackPanel Grid.Column="10" Orientation="Horizontal" Spacing="4">
-                    <Button Classes="action-btn" Command="{Binding CanvasViewModel.ZoomOutCommand}" ToolTip.Tip="{Binding Loc[Tip_ZoomOut]}">
+                    <Button Classes="action-btn" Command="{Binding CanvasViewModel.ZoomOutCommand}" ToolTip.Tip="{Binding Loc[Tip_ZoomOut]}"
+                            AutomationProperties.Name="{Binding Loc[Tip_ZoomOut]}">
                         <PathIcon Data="{DynamicResource IconZoomOut}" Width="14" Height="14" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </Button>
                     <TextBlock Text="{Binding CanvasViewModel.ZoomText}" Width="48" TextAlignment="Center"
                                VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextSecondaryBrush}" />
-                    <Button Classes="action-btn" Command="{Binding CanvasViewModel.ZoomInCommand}" ToolTip.Tip="{Binding Loc[Tip_ZoomIn]}">
+                    <Button Classes="action-btn" Command="{Binding CanvasViewModel.ZoomInCommand}" ToolTip.Tip="{Binding Loc[Tip_ZoomIn]}"
+                            AutomationProperties.Name="{Binding Loc[Tip_ZoomIn]}">
                         <PathIcon Data="{DynamicResource IconZoomIn}" Width="14" Height="14" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </Button>
-                    <Button Classes="action-btn" Command="{Binding CanvasViewModel.ResetZoomCommand}" ToolTip.Tip="{Binding Loc[Tip_ZoomFit]}">
+                    <Button Classes="action-btn" Command="{Binding CanvasViewModel.ResetZoomCommand}" ToolTip.Tip="{Binding Loc[Tip_ZoomFit]}"
+                            AutomationProperties.Name="{Binding Loc[Tip_ZoomFit]}">
                         <PathIcon Data="{DynamicResource IconZoomFit}" Width="14" Height="14" Foreground="{DynamicResource TextPrimaryBrush}" />
                     </Button>
 
                     <Separator Width="1" Height="20" Margin="4,0" Background="{DynamicResource BorderSubtleBrush}" />
 
-                    <Button Name="QuickThemeButton" Classes="action-btn" ToolTip.Tip="{Binding Loc[Tip_ToggleTheme]}">
+                    <Button Name="QuickThemeButton" Classes="action-btn" ToolTip.Tip="{Binding Loc[Tip_ToggleTheme]}"
+                            AutomationProperties.Name="{Binding Loc[Tip_ToggleTheme]}">
                         <PathIcon Data="{DynamicResource IconTheme}" Width="14" Height="14" Foreground="{DynamicResource AccentPrimaryBrush}" />
                     </Button>
                 </StackPanel>
@@ -777,28 +791,29 @@
             <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                 <StackPanel Grid.Column="0" Orientation="Vertical" VerticalAlignment="Center" Spacing="2">
                     <TextBlock Text="{Binding UpdateBannerMessage}"
-                               VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="#0A0E17" />
+                               VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextOnAccentBrush}" />
                     <ProgressBar Minimum="0" Maximum="100" Value="{Binding UpdateProgress}"
-                                 Height="4" Foreground="#0A0E17" Background="#400A0E17"
+                                 Height="4" Foreground="{DynamicResource TextOnAccentBrush}" Background="{DynamicResource TextOnAccentMutedBrush}"
                                  IsVisible="{Binding IsUpdating}" />
-                    <TextBlock Text="{Binding UpdateStatusText}" FontSize="10" Foreground="#0A0E17"
+                    <TextBlock Text="{Binding UpdateStatusText}" FontSize="10" Foreground="{DynamicResource TextOnAccentBrush}"
                                IsVisible="{Binding IsUpdating}" />
                 </StackPanel>
                 <Button Grid.Column="1" Content="{Binding Loc[Banner_UpdateNow]}" Margin="8,0" Padding="12,4" CornerRadius="4"
-                        Background="#0A0E17" Foreground="#FFFFFF" FontSize="11" FontWeight="Bold"
+                        Background="{DynamicResource TextOnAccentBrush}" Foreground="{DynamicResource AccentPrimaryBrush}" FontSize="11" FontWeight="Bold"
                         Command="{Binding ApplyUpdateCommand}" IsEnabled="{Binding !IsUpdating}"
                         ToolTip.Tip="{Binding Loc[Banner_UpdateTooltip]}" />
                 <Button Grid.Column="2" Content="{Binding Loc[Banner_Website]}" Margin="0,0,8,0" Padding="8,4" CornerRadius="4"
-                        Background="Transparent" BorderBrush="#0A0E17" BorderThickness="1" Foreground="#0A0E17" FontSize="11"
+                        Background="Transparent" BorderBrush="{DynamicResource TextOnAccentBrush}" BorderThickness="1" Foreground="{DynamicResource TextOnAccentBrush}" FontSize="11"
                         Command="{Binding OpenUpdateDownloadPageCommand}" IsEnabled="{Binding !IsUpdating}" />
                 <Button Grid.Column="3" Content="✕" Padding="6,4" CornerRadius="4"
-                        Background="Transparent" Foreground="#0A0E17" FontSize="12" FontWeight="Bold"
+                        Background="Transparent" Foreground="{DynamicResource TextOnAccentBrush}" FontSize="12" FontWeight="Bold"
+                        AutomationProperties.Name="{Binding Loc[Dlg_HotkeysClose]}"
                         Command="{Binding DismissUpdateBannerCommand}" IsEnabled="{Binding !IsUpdating}" />
             </Grid>
         </Border>
 
         <!-- 4. Workspace Area with Splitter -->
-        <Grid Grid.Row="3" ColumnDefinitions="58,*,4,320">
+        <Grid Grid.Row="3" ColumnDefinitions="64,*,4,320">
             <!-- Left: Tools Palette Column -->
             <Border Grid.Column="0" Background="{DynamicResource SurfacePanelBrush}"
                     BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,1,0"
@@ -812,37 +827,43 @@
                             <Border Background="{DynamicResource SurfaceChipBrush}" CornerRadius="3"
                                     Padding="4,1" Margin="0,2,0,2" HorizontalAlignment="Center"
                                     ToolTip.Tip="{Binding Loc[ToolSection_DrawingTip]}">
-                                <TextBlock Text="{Binding Loc[ToolSection_Drawing]}" FontSize="7" FontWeight="Bold"
-                                           Foreground="{DynamicResource TextMutedBrush}" LetterSpacing="0.5" />
+                                <TextBlock Text="{Binding Loc[ToolSection_Drawing]}" FontSize="10" FontWeight="Bold"
+                                           Foreground="{DynamicResource TextMutedBrush}" LetterSpacing="0.2" />
                             </Border>
 
                             <Button Name="ToolPencilButton" Classes="tool-btn"
-                                    ToolTip.Tip="{Binding Loc[Tool_PencilTip]}">
+                                    ToolTip.Tip="{Binding Loc[Tool_PencilTip]}"
+                                    AutomationProperties.Name="{Binding Loc[Tool_PencilTip]}">
                                 <PathIcon Data="{DynamicResource IconPencil}" Width="18" Height="18" />
                             </Button>
 
                             <Button Name="ToolEraserButton" Classes="tool-btn"
-                                    ToolTip.Tip="{Binding Loc[Tool_EraserTip]}">
+                                    ToolTip.Tip="{Binding Loc[Tool_EraserTip]}"
+                                    AutomationProperties.Name="{Binding Loc[Tool_EraserTip]}">
                                 <PathIcon Data="{DynamicResource IconEraser}" Width="18" Height="18" />
                             </Button>
 
                             <Button Name="ToolDitherButton" Classes="tool-btn"
-                                    ToolTip.Tip="{Binding Loc[Tool_DitherBrushTip]}">
+                                    ToolTip.Tip="{Binding Loc[Tool_DitherBrushTip]}"
+                                    AutomationProperties.Name="{Binding Loc[Tool_DitherBrushTip]}">
                                 <PathIcon Data="{DynamicResource IconDither}" Width="18" Height="18" />
                             </Button>
 
                             <Button Name="ToolPatternBrushButton" Classes="tool-btn"
-                                    ToolTip.Tip="{Binding Loc[Tool_PatternBrushTip]}">
+                                    ToolTip.Tip="{Binding Loc[Tool_PatternBrushTip]}"
+                                    AutomationProperties.Name="{Binding Loc[Tool_PatternBrushTip]}">
                                 <PathIcon Data="{DynamicResource IconPatternBrush}" Width="18" Height="18" />
                             </Button>
 
                             <Button Name="ToolShadeBrushButton" Classes="tool-btn"
-                                    ToolTip.Tip="{Binding Loc[Tool_ShadeBrushTip]}">
+                                    ToolTip.Tip="{Binding Loc[Tool_ShadeBrushTip]}"
+                                    AutomationProperties.Name="{Binding Loc[Tool_ShadeBrushTip]}">
                                 <PathIcon Data="{DynamicResource IconShadeBrush}" Width="18" Height="18" />
                             </Button>
 
                             <Button Name="ToolSprayBrushButton" Classes="tool-btn"
-                                    ToolTip.Tip="{Binding Loc[Tool_SprayBrushTip]}">
+                                    ToolTip.Tip="{Binding Loc[Tool_SprayBrushTip]}"
+                                    AutomationProperties.Name="{Binding Loc[Tool_SprayBrushTip]}">
                                 <PathIcon Data="{DynamicResource IconSprayBrush}" Width="18" Height="18" />
                             </Button>
 
@@ -852,27 +873,31 @@
                             <Border Background="{DynamicResource SurfaceChipBrush}" CornerRadius="3"
                                     Padding="4,1" Margin="0,1,0,2" HorizontalAlignment="Center"
                                     ToolTip.Tip="{Binding Loc[ToolSection_FillTip]}">
-                                <TextBlock Text="{Binding Loc[ToolSection_Fill]}" FontSize="7" FontWeight="Bold"
-                                           Foreground="{DynamicResource TextMutedBrush}" LetterSpacing="0.5" />
+                                <TextBlock Text="{Binding Loc[ToolSection_Fill]}" FontSize="10" FontWeight="Bold"
+                                           Foreground="{DynamicResource TextMutedBrush}" LetterSpacing="0.2" />
                             </Border>
 
                             <Button Name="ToolFillButton" Classes="tool-btn"
-                                    ToolTip.Tip="{Binding Loc[Tool_FillTip]}">
+                                    ToolTip.Tip="{Binding Loc[Tool_FillTip]}"
+                                    AutomationProperties.Name="{Binding Loc[Tool_FillTip]}">
                                 <PathIcon Data="{DynamicResource IconFill}" Width="18" Height="18" />
                             </Button>
 
                             <Button Name="ToolMagicWandButton" Classes="tool-btn"
-                                    ToolTip.Tip="{Binding Loc[Tool_MagicWandTip]}">
+                                    ToolTip.Tip="{Binding Loc[Tool_MagicWandTip]}"
+                                    AutomationProperties.Name="{Binding Loc[Tool_MagicWandTip]}">
                                 <PathIcon Data="{DynamicResource IconMagicWand}" Width="18" Height="18" />
                             </Button>
 
                             <Button Name="ToolGradientButton" Classes="tool-btn"
-                                    ToolTip.Tip="{Binding Loc[Tool_GradientTip]}">
+                                    ToolTip.Tip="{Binding Loc[Tool_GradientTip]}"
+                                    AutomationProperties.Name="{Binding Loc[Tool_GradientTip]}">
                                 <PathIcon Data="{DynamicResource IconGradient}" Width="18" Height="18" />
                             </Button>
 
                             <Button Name="ToolEyedropperButton" Classes="tool-btn"
-                                    ToolTip.Tip="{Binding Loc[Tool_EyedropperTip]}">
+                                    ToolTip.Tip="{Binding Loc[Tool_EyedropperTip]}"
+                                    AutomationProperties.Name="{Binding Loc[Tool_EyedropperTip]}">
                                 <PathIcon Data="{DynamicResource IconEyedropper}" Width="18" Height="18" />
                             </Button>
 
@@ -882,22 +907,25 @@
                             <Border Background="{DynamicResource SurfaceChipBrush}" CornerRadius="3"
                                     Padding="4,1" Margin="0,1,0,2" HorizontalAlignment="Center"
                                     ToolTip.Tip="{Binding Loc[ToolSection_ShapesTip]}">
-                                <TextBlock Text="{Binding Loc[ToolSection_Shapes]}" FontSize="7" FontWeight="Bold"
-                                           Foreground="{DynamicResource TextMutedBrush}" LetterSpacing="0.5" />
+                                <TextBlock Text="{Binding Loc[ToolSection_Shapes]}" FontSize="10" FontWeight="Bold"
+                                           Foreground="{DynamicResource TextMutedBrush}" LetterSpacing="0.2" />
                             </Border>
 
                             <Button Name="ToolLineButton" Classes="tool-btn"
-                                    ToolTip.Tip="{Binding Loc[Tool_LineTip]}">
+                                    ToolTip.Tip="{Binding Loc[Tool_LineTip]}"
+                                    AutomationProperties.Name="{Binding Loc[Tool_LineTip]}">
                                 <PathIcon Data="{DynamicResource IconLine}" Width="18" Height="18" />
                             </Button>
 
                             <Button Name="ToolRectangleButton" Classes="tool-btn"
-                                    ToolTip.Tip="{Binding Loc[Tool_RectangleTip]}">
+                                    ToolTip.Tip="{Binding Loc[Tool_RectangleTip]}"
+                                    AutomationProperties.Name="{Binding Loc[Tool_RectangleTip]}">
                                 <PathIcon Data="{DynamicResource IconRectangle}" Width="18" Height="18" />
                             </Button>
 
                             <Button Name="ToolEllipseButton" Classes="tool-btn"
-                                    ToolTip.Tip="{Binding Loc[Tool_EllipseTip]}">
+                                    ToolTip.Tip="{Binding Loc[Tool_EllipseTip]}"
+                                    AutomationProperties.Name="{Binding Loc[Tool_EllipseTip]}">
                                 <PathIcon Data="{DynamicResource IconEllipse}" Width="18" Height="18" />
                             </Button>
 
@@ -907,16 +935,18 @@
                             <Border Background="{DynamicResource SurfaceChipBrush}" CornerRadius="3"
                                     Padding="4,1" Margin="0,1,0,2" HorizontalAlignment="Center"
                                     ToolTip.Tip="{Binding Loc[ToolSection_SelectTip]}">
-                                <TextBlock Text="{Binding Loc[ToolSection_Select]}" FontSize="7" FontWeight="Bold"
-                                           Foreground="{DynamicResource TextMutedBrush}" LetterSpacing="0.5" />
+                                <TextBlock Text="{Binding Loc[ToolSection_Select]}" FontSize="10" FontWeight="Bold"
+                                           Foreground="{DynamicResource TextMutedBrush}" LetterSpacing="0.2" />
                             </Border>
 
                             <Button Name="ToolSelectionButton" Classes="tool-btn"
-                                    ToolTip.Tip="{Binding Loc[Tool_SelectionTip]}">
+                                    ToolTip.Tip="{Binding Loc[Tool_SelectionTip]}"
+                                    AutomationProperties.Name="{Binding Loc[Tool_SelectionTip]}">
                                 <PathIcon Data="{DynamicResource IconSelection}" Width="18" Height="18" />
                             </Button>
                             <Button Name="ToolTransformButton" Classes="tool-btn"
-                                    ToolTip.Tip="{Binding Loc[Tool_TransformTip]}">
+                                    ToolTip.Tip="{Binding Loc[Tool_TransformTip]}"
+                                    AutomationProperties.Name="{Binding Loc[Tool_TransformTip]}">
                                 <PathIcon Data="{DynamicResource IconTransform}" Width="18" Height="18" />
                             </Button>
                         </StackPanel>
@@ -932,10 +962,10 @@
                             Margin="0,6,0,0"
                             BoxShadow="0 2 6 0 #15000000">
                         <StackPanel Spacing="4" HorizontalAlignment="Center">
-                            <TextBlock Text="{Binding Loc[Brush_Header]}" FontSize="8" FontWeight="Bold"
+                            <TextBlock Text="{Binding Loc[Brush_Header]}" FontSize="10" FontWeight="Bold"
                                        HorizontalAlignment="Center"
                                        Foreground="{DynamicResource TextMutedBrush}"
-                                       LetterSpacing="0.8" />
+                                       LetterSpacing="0.2" />
 
                             <!-- Current Size Badge -->
                             <Border Background="{DynamicResource SurfacePanelBrush}"
@@ -955,12 +985,14 @@
                             <Grid ColumnDefinitions="*,3,*" HorizontalAlignment="Center" Width="42">
                                 <Button Grid.Column="0" Classes="size-btn"
                                         Command="{Binding ToolViewModel.DecreaseBrushSizeCommand}"
-                                        ToolTip.Tip="{Binding Loc[Brush_DecreaseTip]}">
+                                        ToolTip.Tip="{Binding Loc[Brush_DecreaseTip]}"
+                                        AutomationProperties.Name="{Binding Loc[Brush_DecreaseTip]}">
                                     <TextBlock Text="−" FontSize="13" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 </Button>
                                 <Button Grid.Column="2" Classes="size-btn"
                                         Command="{Binding ToolViewModel.IncreaseBrushSizeCommand}"
-                                        ToolTip.Tip="{Binding Loc[Brush_IncreaseTip]}">
+                                        ToolTip.Tip="{Binding Loc[Brush_IncreaseTip]}"
+                                        AutomationProperties.Name="{Binding Loc[Brush_IncreaseTip]}">
                                     <TextBlock Text="+" FontSize="13" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 </Button>
                             </Grid>
@@ -1190,13 +1222,13 @@
                                                     VerticalAlignment="Stretch">
                             <controls:PixelCanvasControl.ContextMenu>
                                 <ContextMenu>
-                                    <MenuItem Header="{Binding Loc[Menu_Cut]}" HotKey="Ctrl+X" Command="{Binding CutCommand}" />
-                                    <MenuItem Header="{Binding Loc[Menu_Copy]}" HotKey="Ctrl+C" Command="{Binding CopyCommand}" />
-                                    <MenuItem Header="{Binding Loc[Menu_Paste]}" HotKey="Ctrl+V" Command="{Binding PasteCommand}" />
+                                    <MenuItem Header="{Binding Loc[Menu_Cut]}" InputGesture="Ctrl+X" Command="{Binding CutCommand}" />
+                                    <MenuItem Header="{Binding Loc[Menu_Copy]}" InputGesture="Ctrl+C" Command="{Binding CopyCommand}" />
+                                    <MenuItem Header="{Binding Loc[Menu_Paste]}" InputGesture="Ctrl+V" Command="{Binding PasteCommand}" />
                                     <Separator />
-                                    <MenuItem Header="{Binding Loc[Menu_SelectAll]}" HotKey="Ctrl+A" Command="{Binding SelectAllCommand}" />
-                                    <MenuItem Header="{Binding Loc[Menu_Deselect]}" HotKey="Ctrl+D" Command="{Binding DeselectCommand}" />
-                                    <MenuItem Header="{Binding Loc[Menu_DeleteSelection]}" HotKey="Delete" Command="{Binding DeleteSelectionOrClearLayerCommand}" />
+                                    <MenuItem Header="{Binding Loc[Menu_SelectAll]}" InputGesture="Ctrl+A" Command="{Binding SelectAllCommand}" />
+                                    <MenuItem Header="{Binding Loc[Menu_Deselect]}" InputGesture="Ctrl+D" Command="{Binding DeselectCommand}" />
+                                    <MenuItem Header="{Binding Loc[Menu_DeleteSelection]}" InputGesture="Delete" Command="{Binding DeleteSelectionOrClearLayerCommand}" />
                                     <Separator />
                                     <MenuItem Header="{Binding Loc[Menu_FlipLayerH]}" Command="{Binding FlipActiveLayerHorizontalCommand}" />
                                     <MenuItem Header="{Binding Loc[Menu_FlipLayerV]}" Command="{Binding FlipActiveLayerVerticalCommand}" />
@@ -1225,18 +1257,17 @@
             <GridSplitter Grid.Column="2" Width="4" Background="Transparent"
                           ResizeDirection="Columns" ShowsPreview="False" />
 
-            <!-- Column 3: Right Inspector Column (Collapsible Accordion Panels & Independent Layers List) -->
+            <!-- Column 3: Right Inspector Column (Scrollable Accordion Panels & Layers List) -->
             <Border Grid.Column="3" Background="{DynamicResource SurfacePanelBrush}"
                     BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1,0,0,0"
                     MinWidth="260" MaxWidth="500" Padding="8">
-                <Grid RowDefinitions="Auto,Auto,Auto,*">
-                    <!-- 1. Live Preview Collapsible Card -->
-                    <Border Grid.Row="0" Background="{DynamicResource SurfaceCardBrush}"
-                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
-                            CornerRadius="8" Padding="6" Margin="0,0,0,6">
-                        <Grid RowDefinitions="Auto,Auto">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Spacing="6">
+                        <!-- 1. Live Preview Collapsible Section (LivePreviewControl owns its own card border) -->
+                        <StackPanel Spacing="4">
                             <ToggleButton Name="PreviewCardToggle" IsChecked="True" Classes="inspector-card-header"
-                                          ToolTip.Tip="{Binding Loc[Tip_PreviewToggle]}">
+                                          ToolTip.Tip="{Binding Loc[Tip_PreviewToggle]}"
+                                          AutomationProperties.Name="{Binding Loc[Panel_LivePreview]}">
                                 <Grid ColumnDefinitions="*,Auto">
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                         <PathIcon Data="{DynamicResource IconCrop}" Width="12" Height="12" Foreground="{DynamicResource AccentPrimaryBrush}" />
@@ -1249,19 +1280,16 @@
                                     </Panel>
                                 </Grid>
                             </ToggleButton>
-                            <Panel Grid.Row="1" IsVisible="{Binding #PreviewCardToggle.IsChecked}" Margin="0,4,0,0">
+                            <Panel IsVisible="{Binding #PreviewCardToggle.IsChecked}">
                                 <views:LivePreviewControl CanvasSource="{Binding CanvasViewModel.Canvas}" />
                             </Panel>
-                        </Grid>
-                    </Border>
+                        </StackPanel>
 
-                    <!-- 2. Color Picker & Palette Collapsible Card -->
-                    <Border Grid.Row="1" Background="{DynamicResource SurfaceCardBrush}"
-                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
-                            CornerRadius="8" Padding="6" Margin="0,0,0,6">
-                        <Grid RowDefinitions="Auto,Auto">
+                        <!-- 2. Color Picker & Palette Collapsible Section (ColorPickerView owns its own card border) -->
+                        <StackPanel Spacing="4">
                             <ToggleButton Name="PaletteCardToggle" IsChecked="True" Classes="inspector-card-header"
-                                          ToolTip.Tip="{Binding Loc[Tip_ColorPresets]}">
+                                          ToolTip.Tip="{Binding Loc[Tip_ColorPresets]}"
+                                          AutomationProperties.Name="{Binding Loc[Panel_ColorPicker]}">
                                 <Grid ColumnDefinitions="*,Auto">
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                         <PathIcon Data="{DynamicResource IconPalette}" Width="12" Height="12" Foreground="{DynamicResource AccentPrimaryBrush}" />
@@ -1274,183 +1302,210 @@
                                     </Panel>
                                 </Grid>
                             </ToggleButton>
-                            <Panel Grid.Row="1" IsVisible="{Binding #PaletteCardToggle.IsChecked}" Margin="0,4,0,0">
+                            <Panel IsVisible="{Binding #PaletteCardToggle.IsChecked}">
                                 <views:ColorPickerView DataContext="{Binding PaletteViewModel}" />
                             </Panel>
-                        </Grid>
-                    </Border>
+                        </StackPanel>
 
-                    <!-- 3. Reference Image Overlay Collapsible Card -->
-                    <Border Grid.Row="2" Background="{DynamicResource SurfaceCardBrush}"
-                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
-                            CornerRadius="8" Padding="6" Margin="0,0,0,6">
-                        <Grid RowDefinitions="Auto,Auto">
-                            <ToggleButton Name="ReferenceCardToggle" IsChecked="{Binding CanvasViewModel.ReferenceOverlay.HasImage}" Classes="inspector-card-header">
-                                <Grid ColumnDefinitions="*,Auto">
-                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                        <PathIcon Data="{DynamicResource IconEye}" Width="12" Height="12" Foreground="{DynamicResource AccentPrimaryBrush}" />
-                                        <TextBlock Text="{Binding Loc[Panel_Reference], FallbackValue='РЕФЕРЕНС'}" FontSize="10" FontWeight="Bold"
-                                                   Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                    <Panel Grid.Column="1">
-                                        <TextBlock Text="▾" IsVisible="{Binding #ReferenceCardToggle.IsChecked}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
-                                        <TextBlock Text="▸" IsVisible="{Binding !#ReferenceCardToggle.IsChecked}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
-                                    </Panel>
-                                </Grid>
-                            </ToggleButton>
-                            <Grid Grid.Row="1" RowDefinitions="Auto,Auto" IsVisible="{Binding #ReferenceCardToggle.IsChecked}" Margin="4,4,4,2">
-                                <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
-                                    <TextBlock Grid.Column="0" Text="{Binding Loc[Ref_Overlay]}" FontSize="10"
-                                               Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
-                                        <ToggleButton IsChecked="{Binding CanvasViewModel.ReferenceOverlay.IsVisible, Mode=TwoWay}"
-                                                      Classes="action-btn" Padding="4"
-                                                      ToolTip.Tip="{Binding Loc[Ref_VisibilityTip]}">
-                                            <Panel>
-                                                <PathIcon Data="{DynamicResource IconEye}" Width="12" Height="12"
-                                                          IsVisible="{Binding CanvasViewModel.ReferenceOverlay.IsVisible}"
-                                                          Foreground="{DynamicResource AccentPrimaryBrush}" />
-                                                <PathIcon Data="{DynamicResource IconEyeOff}" Width="12" Height="12"
-                                                          IsVisible="{Binding !CanvasViewModel.ReferenceOverlay.IsVisible}"
-                                                          Foreground="{DynamicResource TextMutedBrush}" />
-                                            </Panel>
-                                        </ToggleButton>
-                                        <Button Classes="action-btn" Command="{Binding LoadReferenceImageCommand}"
-                                                ToolTip.Tip="{Binding Loc[Ref_LoadTip]}" Padding="4">
-                                            <PathIcon Data="{DynamicResource IconFolderOpen}" Width="12" Height="12" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                        </Button>
-                                        <Button Classes="action-btn" Command="{Binding ClearReferenceImageCommand}"
-                                                ToolTip.Tip="{Binding Loc[Ref_ClearTip]}" Padding="4"
-                                                IsEnabled="{Binding CanvasViewModel.ReferenceOverlay.HasImage}">
-                                            <PathIcon Data="{DynamicResource IconDelete}" Width="12" Height="12" Foreground="{DynamicResource AccentDangerBrush}" />
-                                        </Button>
-                                    </StackPanel>
-                                </Grid>
-                                <Grid Grid.Row="1" ColumnDefinitions="Auto,*,36" Margin="0,6,0,0"
-                                      IsVisible="{Binding CanvasViewModel.ReferenceOverlay.HasImage}">
-                                    <TextBlock Grid.Column="0" Text="{Binding Loc[Ref_Opacity]}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                    <Slider Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding CanvasViewModel.ReferenceOverlay.Opacity, Mode=TwoWay}"
-                                            VerticalAlignment="Center" Margin="0,0,4,0" ToolTip.Tip="{Binding Loc[Tip_RefOpacity]}" />
-                                    <TextBlock Grid.Column="2" Text="{Binding CanvasViewModel.ReferenceOverlay.Opacity, StringFormat='{}{0:P0}'}"
-                                               FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
-                                </Grid>
-                            </Grid>
-                        </Grid>
-                    </Border>
-
-                    <!-- 4. Layers Manager Panel (Takes All Remaining Height) -->
-                    <Border Grid.Row="3" Background="{DynamicResource SurfaceCardBrush}"
-                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
-                            CornerRadius="8" Padding="10"
-                            MinHeight="180">
-                        <Grid RowDefinitions="Auto,Auto,*">
-                            <!-- Layer Manager Header -->
-                            <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,6">
-                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <PathIcon Data="{DynamicResource IconLayers}" Width="14" Height="14" Foreground="{DynamicResource AccentPrimaryBrush}" />
-                                    <TextBlock Text="{Binding Loc[Panel_Layers]}" FontSize="11" FontWeight="Bold"
-                                               Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                                </StackPanel>
-
-                                <!-- Layer Actions -->
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3">
-                                    <Button Classes="action-btn" Command="{Binding LayerViewModel.AddLayerCommand}" ToolTip.Tip="{Binding Loc[Layer_AddTip]}">
-                                        <PathIcon Data="{DynamicResource IconAdd}" Width="13" Height="13" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    </Button>
-                                    <Button Classes="action-btn" Command="{Binding LayerViewModel.DuplicateLayerCommand}" ToolTip.Tip="{Binding Loc[Layer_DuplicateTip]}">
-                                        <PathIcon Data="{DynamicResource IconNewFile}" Width="13" Height="13" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    </Button>
-                                    <Button Classes="action-btn" Command="{Binding LayerViewModel.MoveUpCommand}" ToolTip.Tip="{Binding Loc[Layer_MoveUpTip]}">
-                                        <PathIcon Data="{DynamicResource IconArrowUp}" Width="13" Height="13" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    </Button>
-                                    <Button Classes="action-btn" Command="{Binding LayerViewModel.MoveDownCommand}" ToolTip.Tip="{Binding Loc[Layer_MoveDownTip]}">
-                                        <PathIcon Data="{DynamicResource IconArrowDown}" Width="13" Height="13" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    </Button>
-                                    <Button Classes="action-btn" Command="{Binding LayerViewModel.MergeDownCommand}" ToolTip.Tip="{Binding Loc[Layer_MergeDownTip]}">
-                                        <PathIcon Data="{DynamicResource IconMergeDown}" Width="13" Height="13" Foreground="{DynamicResource TextPrimaryBrush}" />
-                                    </Button>
-                                    <Button Classes="action-btn" Command="{Binding LayerViewModel.RemoveLayerCommand}" ToolTip.Tip="{Binding Loc[Layer_DeleteTip]}">
-                                        <PathIcon Data="{DynamicResource IconDelete}" Width="13" Height="13" Foreground="{DynamicResource AccentDangerBrush}" />
-                                    </Button>
-                                </StackPanel>
-                            </Grid>
-
-                            <!-- Layer Opacity Slider -->
-                            <Grid Grid.Row="1" ColumnDefinitions="Auto,*,36" Margin="0,0,0,6">
-                                <TextBlock Grid.Column="0" Text="{Binding Loc[Layer_Opacity]}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                <Slider Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding LayerViewModel.ActiveLayer.Opacity, FallbackValue=1}"
-                                        VerticalAlignment="Center" Margin="0,0,4,0" ToolTip.Tip="{Binding Loc[Tip_LayerOpacity]}" />
-                                <TextBlock Grid.Column="2" Text="{Binding LayerViewModel.ActiveLayer.Opacity, StringFormat='{}{0:P0}', FallbackValue='100%'}"
-                                           FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            </Grid>
-
-                            <!-- Layers ListBox with Virtualization & Independent ScrollViewer -->
-                            <ListBox Grid.Row="2" ItemsSource="{Binding LayerViewModel.Layers}"
-                                     SelectedItem="{Binding LayerViewModel.ActiveLayer, Mode=TwoWay}"
-                                     Background="Transparent" BorderThickness="0"
-                                     ScrollViewer.VerticalScrollBarVisibility="Auto">
-                                <ListBox.ItemTemplate>
-                                    <DataTemplate x:DataType="models:Layer">
-                                        <Grid ColumnDefinitions="Auto,Auto,*,Auto" Height="28">
-                                            <!-- Visibility Toggle Button -->
-                                            <Button Grid.Column="0" Classes="action-btn" Padding="4"
-                                                    Command="{Binding #RootWindow.DataContext.LayerViewModel.ToggleVisibilityCommand}"
-                                                    CommandParameter="{Binding}"
-                                                    ToolTip.Tip="{Binding #RootWindow.DataContext.Loc[Layer_VisibilityTip]}">
+                        <!-- 3. Reference Image Overlay Collapsible Card -->
+                        <Border Background="{DynamicResource SurfaceCardBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
+                                CornerRadius="8" Padding="6">
+                            <Grid RowDefinitions="Auto,Auto">
+                                <ToggleButton Name="ReferenceCardToggle" IsChecked="True" Classes="inspector-card-header"
+                                              AutomationProperties.Name="{Binding Loc[Panel_Reference]}">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <PathIcon Data="{DynamicResource IconEye}" Width="12" Height="12" Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                            <TextBlock Text="{Binding Loc[Panel_Reference], FallbackValue='РЕФЕРЕНС'}" FontSize="10" FontWeight="Bold"
+                                                       Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <Panel Grid.Column="1">
+                                            <TextBlock Text="▾" IsVisible="{Binding #ReferenceCardToggle.IsChecked}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                                            <TextBlock Text="▸" IsVisible="{Binding !#ReferenceCardToggle.IsChecked}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                                        </Panel>
+                                    </Grid>
+                                </ToggleButton>
+                                <Grid Grid.Row="1" RowDefinitions="Auto,Auto" IsVisible="{Binding #ReferenceCardToggle.IsChecked}" Margin="4,4,4,2">
+                                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                                        <TextBlock Grid.Column="0" Text="{Binding Loc[Ref_Overlay]}" FontSize="10"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                                            <ToggleButton IsChecked="{Binding CanvasViewModel.ReferenceOverlay.IsVisible, Mode=TwoWay}"
+                                                          Classes="action-btn" Padding="4"
+                                                          ToolTip.Tip="{Binding Loc[Ref_VisibilityTip]}"
+                                                          AutomationProperties.Name="{Binding Loc[Ref_VisibilityTip]}">
                                                 <Panel>
-                                                    <PathIcon Data="{DynamicResource IconEye}" Width="13" Height="13"
-                                                              IsVisible="{Binding IsVisible}"
+                                                    <PathIcon Data="{DynamicResource IconEye}" Width="12" Height="12"
+                                                              IsVisible="{Binding CanvasViewModel.ReferenceOverlay.IsVisible}"
                                                               Foreground="{DynamicResource AccentPrimaryBrush}" />
-                                                    <PathIcon Data="{DynamicResource IconEyeOff}" Width="13" Height="13"
-                                                              IsVisible="{Binding !IsVisible}"
+                                                    <PathIcon Data="{DynamicResource IconEyeOff}" Width="12" Height="12"
+                                                              IsVisible="{Binding !CanvasViewModel.ReferenceOverlay.IsVisible}"
                                                               Foreground="{DynamicResource TextMutedBrush}" />
                                                 </Panel>
+                                            </ToggleButton>
+                                            <Button Classes="action-btn" Command="{Binding LoadReferenceImageCommand}"
+                                                    ToolTip.Tip="{Binding Loc[Ref_LoadTip]}" Padding="4"
+                                                    AutomationProperties.Name="{Binding Loc[Ref_LoadTip]}">
+                                                <PathIcon Data="{DynamicResource IconFolderOpen}" Width="12" Height="12" Foreground="{DynamicResource TextPrimaryBrush}" />
                                             </Button>
-
-                                            <!-- Alpha Lock Toggle Button -->
-                                            <Button Grid.Column="1" Classes="action-btn" Padding="4" Margin="2,0,0,0"
-                                                    Command="{Binding #RootWindow.DataContext.LayerViewModel.ToggleAlphaLockCommand}"
-                                                    CommandParameter="{Binding}"
-                                                    ToolTip.Tip="{Binding #RootWindow.DataContext.Loc[Layer_AlphaLockTip]}">
-                                                <Panel>
-                                                    <PathIcon Data="{DynamicResource IconLock}" Width="13" Height="13"
-                                                              IsVisible="{Binding IsAlphaLocked}"
-                                                              Foreground="{DynamicResource AccentPrimaryBrush}" />
-                                                    <PathIcon Data="{DynamicResource IconLock}" Width="13" Height="13"
-                                                              IsVisible="{Binding !IsAlphaLocked}"
-                                                              Foreground="{DynamicResource TextMutedBrush}"
-                                                              Opacity="0.4" />
-                                                </Panel>
+                                            <Button Classes="action-btn" Command="{Binding ClearReferenceImageCommand}"
+                                                    ToolTip.Tip="{Binding Loc[Ref_ClearTip]}" Padding="4"
+                                                    AutomationProperties.Name="{Binding Loc[Ref_ClearTip]}"
+                                                    IsEnabled="{Binding CanvasViewModel.ReferenceOverlay.HasImage}">
+                                                <PathIcon Data="{DynamicResource IconDelete}" Width="12" Height="12" Foreground="{DynamicResource AccentDangerBrush}" />
                                             </Button>
+                                        </StackPanel>
+                                    </Grid>
+                                    <Grid Grid.Row="1" ColumnDefinitions="Auto,*,36" Margin="0,6,0,0"
+                                          IsVisible="{Binding CanvasViewModel.ReferenceOverlay.HasImage}">
+                                        <TextBlock Grid.Column="0" Text="{Binding Loc[Ref_Opacity]}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <Slider Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding CanvasViewModel.ReferenceOverlay.Opacity, Mode=TwoWay}"
+                                                VerticalAlignment="Center" Margin="0,0,4,0" ToolTip.Tip="{Binding Loc[Tip_RefOpacity]}"
+                                                AutomationProperties.Name="{Binding Loc[Ref_Opacity]}" />
+                                        <TextBlock Grid.Column="2" Text="{Binding CanvasViewModel.ReferenceOverlay.Opacity, StringFormat='{}{0:P0}'}"
+                                                   FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                    </Grid>
+                                </Grid>
+                            </Grid>
+                        </Border>
 
-                                            <!-- Layer Name View Mode -->
-                                            <TextBlock Grid.Column="2" Text="{Binding Name}" Margin="8,0"
-                                                       VerticalAlignment="Center" FontSize="11"
-                                                       Foreground="{DynamicResource TextPrimaryBrush}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       IsVisible="{Binding !IsRenaming}"
-                                                       DoubleTapped="OnLayerNameDoubleTapped"
-                                                       ToolTip.Tip="{Binding #RootWindow.DataContext.Loc[Tip_LayerRename]}" />
+                        <!-- 4. Layers Manager Panel -->
+                        <Border Background="{DynamicResource SurfaceCardBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
+                                CornerRadius="8" Padding="10"
+                                MinHeight="200">
+                            <Grid RowDefinitions="Auto,Auto,*">
+                                <!-- Layer Manager Header -->
+                                <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,6">
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <PathIcon Data="{DynamicResource IconLayers}" Width="14" Height="14" Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                        <TextBlock Text="{Binding Loc[Panel_Layers]}" FontSize="11" FontWeight="Bold"
+                                                   Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                                    </StackPanel>
 
-                                            <!-- Layer Name Inline Edit Mode -->
-                                            <TextBox Grid.Column="2" Text="{Binding Name, Mode=TwoWay}" Margin="4,0"
-                                                     Height="24" FontSize="11" Padding="4,1"
-                                                     VerticalAlignment="Center"
-                                                     IsVisible="{Binding IsRenaming}"
-                                                     LostFocus="OnLayerNameTextBoxLostFocus"
-                                                     KeyDown="OnLayerNameTextBoxKeyDown" />
+                                    <!-- Layer Actions -->
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3">
+                                        <Button Classes="action-btn" Command="{Binding LayerViewModel.AddLayerCommand}"
+                                                ToolTip.Tip="{Binding Loc[Layer_AddTip]}"
+                                                AutomationProperties.Name="{Binding Loc[Layer_AddTip]}">
+                                            <PathIcon Data="{DynamicResource IconAdd}" Width="13" Height="13" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </Button>
+                                        <Button Classes="action-btn" Command="{Binding LayerViewModel.DuplicateLayerCommand}"
+                                                ToolTip.Tip="{Binding Loc[Layer_DuplicateTip]}"
+                                                AutomationProperties.Name="{Binding Loc[Layer_DuplicateTip]}">
+                                            <PathIcon Data="{DynamicResource IconNewFile}" Width="13" Height="13" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </Button>
+                                        <Button Classes="action-btn" Command="{Binding LayerViewModel.MoveUpCommand}"
+                                                ToolTip.Tip="{Binding Loc[Layer_MoveUpTip]}"
+                                                AutomationProperties.Name="{Binding Loc[Layer_MoveUpTip]}">
+                                            <PathIcon Data="{DynamicResource IconArrowUp}" Width="13" Height="13" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </Button>
+                                        <Button Classes="action-btn" Command="{Binding LayerViewModel.MoveDownCommand}"
+                                                ToolTip.Tip="{Binding Loc[Layer_MoveDownTip]}"
+                                                AutomationProperties.Name="{Binding Loc[Layer_MoveDownTip]}">
+                                            <PathIcon Data="{DynamicResource IconArrowDown}" Width="13" Height="13" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </Button>
+                                        <Button Classes="action-btn" Command="{Binding LayerViewModel.MergeDownCommand}"
+                                                ToolTip.Tip="{Binding Loc[Layer_MergeDownTip]}"
+                                                AutomationProperties.Name="{Binding Loc[Layer_MergeDownTip]}">
+                                            <PathIcon Data="{DynamicResource IconMergeDown}" Width="13" Height="13" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                        </Button>
+                                        <Button Classes="action-btn" Command="{Binding LayerViewModel.RemoveLayerCommand}"
+                                                ToolTip.Tip="{Binding Loc[Layer_DeleteTip]}"
+                                                AutomationProperties.Name="{Binding Loc[Layer_DeleteTip]}">
+                                            <PathIcon Data="{DynamicResource IconDelete}" Width="13" Height="13" Foreground="{DynamicResource AccentDangerBrush}" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
 
-                                            <!-- Opacity text -->
-                                            <TextBlock Grid.Column="3" Text="{Binding Opacity, StringFormat='{}{0:P0}'}"
-                                                       VerticalAlignment="Center" FontSize="10"
-                                                       Foreground="{DynamicResource TextMutedBrush}" />
-                                        </Grid>
-                                    </DataTemplate>
-                                </ListBox.ItemTemplate>
-                            </ListBox>
-                        </Grid>
-                    </Border>
-                </Grid>
+                                <!-- Layer Opacity Slider -->
+                                <Grid Grid.Row="1" ColumnDefinitions="Auto,*,36" Margin="0,0,0,6">
+                                    <TextBlock Grid.Column="0" Text="{Binding Loc[Layer_Opacity]}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <Slider Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding LayerViewModel.ActiveLayer.Opacity, FallbackValue=1}"
+                                            VerticalAlignment="Center" Margin="0,0,4,0" ToolTip.Tip="{Binding Loc[Tip_LayerOpacity]}"
+                                            AutomationProperties.Name="{Binding Loc[Layer_Opacity]}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding LayerViewModel.ActiveLayer.Opacity, StringFormat='{}{0:P0}', FallbackValue='100%'}"
+                                               FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                </Grid>
+
+                                <!-- Layers ListBox with Virtualization, Independent ScrollViewer & Empty State -->
+                                <Panel Grid.Row="2" MinHeight="120" MaxHeight="280">
+                                    <ListBox ItemsSource="{Binding LayerViewModel.LayerItems}"
+                                             SelectedItem="{Binding LayerViewModel.ActiveLayerItem, Mode=TwoWay}"
+                                             Background="Transparent" BorderThickness="0"
+                                             ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:LayerItemViewModel">
+                                                <Grid ColumnDefinitions="Auto,Auto,*,Auto" Height="28">
+                                                    <!-- Visibility Toggle Button -->
+                                                    <Button Grid.Column="0" Classes="action-btn" Padding="4"
+                                                            Command="{Binding #RootWindow.DataContext.LayerViewModel.ToggleVisibilityCommand}"
+                                                            CommandParameter="{Binding Model}"
+                                                            ToolTip.Tip="{Binding #RootWindow.DataContext.Loc[Layer_VisibilityTip]}"
+                                                            AutomationProperties.Name="{Binding #RootWindow.DataContext.Loc[Layer_VisibilityTip]}">
+                                                        <Panel>
+                                                            <PathIcon Data="{DynamicResource IconEye}" Width="13" Height="13"
+                                                                      IsVisible="{Binding IsVisible}"
+                                                                      Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                                            <PathIcon Data="{DynamicResource IconEyeOff}" Width="13" Height="13"
+                                                                      IsVisible="{Binding !IsVisible}"
+                                                                      Foreground="{DynamicResource TextMutedBrush}" />
+                                                        </Panel>
+                                                    </Button>
+
+                                                    <!-- Alpha Lock Toggle Button -->
+                                                    <Button Grid.Column="1" Classes="action-btn" Padding="4" Margin="2,0,0,0"
+                                                            Command="{Binding #RootWindow.DataContext.LayerViewModel.ToggleAlphaLockCommand}"
+                                                            CommandParameter="{Binding Model}"
+                                                            ToolTip.Tip="{Binding #RootWindow.DataContext.Loc[Layer_AlphaLockTip]}"
+                                                            AutomationProperties.Name="{Binding #RootWindow.DataContext.Loc[Layer_AlphaLockTip]}">
+                                                        <Panel>
+                                                            <PathIcon Data="{DynamicResource IconLock}" Width="13" Height="13"
+                                                                      IsVisible="{Binding IsAlphaLocked}"
+                                                                      Foreground="{DynamicResource AccentPrimaryBrush}" />
+                                                            <PathIcon Data="{DynamicResource IconLock}" Width="13" Height="13"
+                                                                      IsVisible="{Binding !IsAlphaLocked}"
+                                                                      Foreground="{DynamicResource TextMutedBrush}"
+                                                                      Opacity="0.4" />
+                                                        </Panel>
+                                                    </Button>
+
+                                                    <!-- Layer Name View Mode -->
+                                                    <TextBlock Grid.Column="2" Text="{Binding Name}" Margin="8,0"
+                                                               VerticalAlignment="Center" FontSize="11"
+                                                               Foreground="{DynamicResource TextPrimaryBrush}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               IsVisible="{Binding !IsRenaming}"
+                                                               DoubleTapped="OnLayerNameDoubleTapped"
+                                                               ToolTip.Tip="{Binding #RootWindow.DataContext.Loc[Tip_LayerRename]}" />
+
+                                                    <!-- Layer Name Inline Edit Mode -->
+                                                    <TextBox Grid.Column="2" Text="{Binding Name, Mode=TwoWay}" Margin="4,0"
+                                                             Height="24" FontSize="11" Padding="4,1"
+                                                             VerticalAlignment="Center"
+                                                             IsVisible="{Binding IsRenaming}"
+                                                             LostFocus="OnLayerNameTextBoxLostFocus"
+                                                             KeyDown="OnLayerNameTextBoxKeyDown" />
+
+                                                    <!-- Opacity text -->
+                                                    <TextBlock Grid.Column="3" Text="{Binding Opacity, StringFormat='{}{0:P0}'}"
+                                                               VerticalAlignment="Center" FontSize="10"
+                                                               Foreground="{DynamicResource TextMutedBrush}" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <TextBlock Text="{Binding Loc[Layers_Empty]}"
+                                               IsVisible="{Binding LayerViewModel.HasNoLayers}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
+                                               IsHitTestVisible="False" />
+                                </Panel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
             </Border>
         </Grid>
 
@@ -1467,6 +1522,15 @@
                     <TextBlock Text="{Binding StatusMessage}"
                                VerticalAlignment="Center" FontSize="11"
                                Foreground="{DynamicResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" MaxWidth="180" />
+                    <Border Classes="status-capsule-badge" Padding="7,1" Height="22" VerticalAlignment="Center"
+                            IsVisible="{Binding IsBusy}">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <ProgressBar IsIndeterminate="True" Width="36" Height="4"
+                                         Foreground="{DynamicResource AccentPrimaryBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding Loc[Status_Busy]}" FontSize="10" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource AccentPrimaryBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
 
                     <!-- Active Mode Indicators (Capsules) -->
                     <!-- Tiled Mode (F10) -->
@@ -1658,6 +1722,24 @@
                     </Border>
                 </StackPanel>
             </Grid>
+        </Border>
+
+        <!-- Busy Overlay for Async File / Export Operations -->
+        <Border Grid.Row="1" Grid.RowSpan="3"
+                Background="#40000000"
+                IsVisible="{Binding IsBusy}"
+                IsHitTestVisible="{Binding IsBusy}">
+            <Border Background="{DynamicResource SurfaceCardBrush}"
+                    BorderBrush="{DynamicResource BorderStrongBrush}"
+                    BorderThickness="1" CornerRadius="10"
+                    Padding="20,14" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Spacing="8" HorizontalAlignment="Center">
+                    <TextBlock Text="{Binding Loc[Status_Busy]}" FontSize="12" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center" />
+                    <ProgressBar IsIndeterminate="True" Width="160" Height="4"
+                                 Foreground="{DynamicResource AccentPrimaryBrush}" />
+                </StackPanel>
+            </Border>
         </Border>
     </Grid>
 </Window>

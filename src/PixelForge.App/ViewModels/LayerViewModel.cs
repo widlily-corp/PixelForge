@@ -43,15 +43,130 @@ public sealed class LayerPropertyCommand<T> : IUndoableCommand
 }
 
 /// <summary>
+/// UI-layer wrapper around <see cref="Layer"/> holding transient presentation state such as inline renaming.
+/// </summary>
+public sealed partial class LayerItemViewModel : ObservableObject, IDisposable
+{
+    private bool _disposed;
+
+    [ObservableProperty]
+    private bool _isRenaming;
+
+    /// <summary>
+    /// Gets the underlying domain layer model.
+    /// </summary>
+    public Layer Model { get; }
+
+    /// <summary>
+    /// Gets the unique layer identifier.
+    /// </summary>
+    public Guid Id => Model.Id;
+
+    /// <summary>
+    /// Gets or sets the layer display name.
+    /// </summary>
+    public string Name
+    {
+        get => Model.Name;
+        set
+        {
+            if (!string.Equals(Model.Name, value, StringComparison.Ordinal))
+            {
+                Model.Name = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets whether the layer is visible.
+    /// </summary>
+    public bool IsVisible
+    {
+        get => Model.IsVisible;
+        set
+        {
+            if (Model.IsVisible != value)
+            {
+                Model.IsVisible = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the layer opacity in [0, 1].
+    /// </summary>
+    public float Opacity
+    {
+        get => Model.Opacity;
+        set
+        {
+            float clamped = Math.Clamp(value, 0f, 1f);
+            if (MathF.Abs(Model.Opacity - clamped) > 0.0001f)
+            {
+                Model.Opacity = clamped;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets whether alpha transparency locking is enabled on the layer.
+    /// </summary>
+    public bool IsAlphaLocked
+    {
+        get => Model.IsAlphaLocked;
+        set
+        {
+            if (Model.IsAlphaLocked != value)
+            {
+                Model.IsAlphaLocked = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public LayerItemViewModel(Layer model)
+    {
+        Model = model ?? throw new ArgumentNullException(nameof(model));
+        Model.PropertyChanged += OnModelPropertyChanged;
+    }
+
+    private void OnModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(e.PropertyName) ||
+            e.PropertyName is nameof(Layer.Name) or nameof(Layer.IsVisible) or nameof(Layer.Opacity) or nameof(Layer.IsAlphaLocked))
+        {
+            OnPropertyChanged(e.PropertyName);
+        }
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        Model.PropertyChanged -= OnModelPropertyChanged;
+    }
+}
+
+/// <summary>
 /// ViewModel managing the canvas layers stack, active layer selection, and layer operations.
 /// </summary>
 public partial class LayerViewModel : ViewModelBase
 {
     private readonly UndoRedoService _undoRedoService;
+    private readonly Dictionary<Layer, LayerItemViewModel> _itemMap = new();
     private PixelCanvas _canvas;
     private Layer? _subscribedActiveLayer;
     private Layer? _opacityEditLayer;
     private float _opacityEditStartValue;
+    private bool _isSyncingActiveItem;
     private bool _disposed;
 
     public PixelCanvas Canvas
@@ -70,6 +185,16 @@ public partial class LayerViewModel : ViewModelBase
 
     public ObservableCollection<Layer> Layers => _canvas.Layers;
 
+    /// <summary>
+    /// Gets the UI item wrappers synchronized with <see cref="Layers"/>.
+    /// </summary>
+    public ObservableCollection<LayerItemViewModel> LayerItems { get; } = new();
+
+    /// <summary>
+    /// Gets whether the canvas currently has no layers.
+    /// </summary>
+    public bool HasNoLayers => _canvas.Layers.Count == 0;
+
     public Layer? ActiveLayer
     {
         get => _canvas.ActiveLayer;
@@ -79,8 +204,30 @@ public partial class LayerViewModel : ViewModelBase
             {
                 _canvas.ActiveLayer = value;
                 OnPropertyChanged();
+                SyncActiveLayerItem();
                 UpdateActiveLayerSubscription();
                 UpdateCommandStates();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the selected <see cref="LayerItemViewModel"/> synchronized with <see cref="ActiveLayer"/>.
+    /// </summary>
+    public LayerItemViewModel? ActiveLayerItem
+    {
+        get => ActiveLayer != null && _itemMap.TryGetValue(ActiveLayer, out var item) ? item : null;
+        set
+        {
+            if (_isSyncingActiveItem)
+            {
+                return;
+            }
+
+            var targetLayer = value?.Model;
+            if (!ReferenceEquals(ActiveLayer, targetLayer))
+            {
+                ActiveLayer = targetLayer;
             }
         }
     }
@@ -145,6 +292,7 @@ public partial class LayerViewModel : ViewModelBase
         _canvas.PropertyChanged += OnCanvasPropertyChanged;
         _canvas.Layers.CollectionChanged += OnCanvasLayersCollectionChanged;
 
+        SyncLayerItems();
         UpdateActiveLayerSubscription();
     }
 
@@ -163,6 +311,7 @@ public partial class LayerViewModel : ViewModelBase
         _canvas.PropertyChanged += OnCanvasPropertyChanged;
         _canvas.Layers.CollectionChanged += OnCanvasLayersCollectionChanged;
 
+        SyncLayerItems();
         OnPropertyChanged(nameof(Canvas));
         OnPropertyChanged(nameof(Layers));
         OnPropertyChanged(nameof(ActiveLayer));
@@ -172,8 +321,70 @@ public partial class LayerViewModel : ViewModelBase
 
     private void OnCanvasLayersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        SyncLayerItems();
         OnPropertyChanged(nameof(Layers));
         UpdateCommandStates();
+    }
+
+    private void SyncLayerItems()
+    {
+        var currentLayers = new HashSet<Layer>(_canvas.Layers);
+        for (int i = LayerItems.Count - 1; i >= 0; i--)
+        {
+            var existing = LayerItems[i];
+            if (!currentLayers.Contains(existing.Model))
+            {
+                LayerItems.RemoveAt(i);
+                _itemMap.Remove(existing.Model);
+                existing.Dispose();
+            }
+        }
+
+        for (int i = 0; i < _canvas.Layers.Count; i++)
+        {
+            var layer = _canvas.Layers[i];
+            if (!_itemMap.TryGetValue(layer, out var item))
+            {
+                item = new LayerItemViewModel(layer);
+                _itemMap[layer] = item;
+            }
+
+            if (i < LayerItems.Count)
+            {
+                if (!ReferenceEquals(LayerItems[i], item))
+                {
+                    int existingIdx = LayerItems.IndexOf(item);
+                    if (existingIdx >= 0)
+                    {
+                        LayerItems.Move(existingIdx, i);
+                    }
+                    else
+                    {
+                        LayerItems.Insert(i, item);
+                    }
+                }
+            }
+            else
+            {
+                LayerItems.Add(item);
+            }
+        }
+
+        OnPropertyChanged(nameof(HasNoLayers));
+        SyncActiveLayerItem();
+    }
+
+    private void SyncActiveLayerItem()
+    {
+        _isSyncingActiveItem = true;
+        try
+        {
+            OnPropertyChanged(nameof(ActiveLayerItem));
+        }
+        finally
+        {
+            _isSyncingActiveItem = false;
+        }
     }
 
     private void UpdateActiveLayerSubscription()
@@ -213,6 +424,7 @@ public partial class LayerViewModel : ViewModelBase
         if (e.PropertyName == nameof(PixelCanvas.ActiveLayer))
         {
             OnPropertyChanged(nameof(ActiveLayer));
+            SyncActiveLayerItem();
             UpdateActiveLayerSubscription();
             UpdateCommandStates();
         }
@@ -437,6 +649,14 @@ public partial class LayerViewModel : ViewModelBase
                 _subscribedActiveLayer.PropertyChanged -= OnActiveLayerPropertyChanged;
                 _subscribedActiveLayer = null;
             }
+
+            foreach (var item in LayerItems)
+            {
+                item.Dispose();
+            }
+            LayerItems.Clear();
+            _itemMap.Clear();
+            StatusRequested = null;
         }
 
         base.Dispose(disposing);

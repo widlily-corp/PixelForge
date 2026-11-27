@@ -1,9 +1,11 @@
+using System.Xml.Linq;
 using FluentAssertions;
 using PixelForge.App.Services;
 using PixelForge.App.ViewModels;
 using PixelForge.Core.History;
 using PixelForge.Core.Models;
 using PixelForge.Core.Services;
+using SkiaSharp;
 using Xunit;
 
 namespace PixelForge.App.Tests;
@@ -572,5 +574,349 @@ public class MainViewModelTests
         pvm.Colors.Should().Contain(ramp[0]);
         pvm.Colors.Should().Contain(ramp[1]);
         pvm.Colors.Should().Contain(ramp[2]);
+    }
+
+    private sealed class ConfigurableProjectService : IProjectService
+    {
+        public bool ShouldThrowOnSave { get; set; }
+        public int SaveCallCount { get; private set; }
+        public Project? ProjectToLoad { get; set; }
+
+        public Task SaveProjectAsync(Project project, string filePath, CancellationToken cancellationToken = default)
+        {
+            if (ShouldThrowOnSave)
+            {
+                throw new IOException("Simulated disk error");
+            }
+            SaveCallCount++;
+            return Task.CompletedTask;
+        }
+
+        public Task<Project> LoadProjectAsync(string filePath, CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(ProjectToLoad ?? new Project());
+        }
+
+        public void ValidateProject(Project project)
+        {
+        }
+    }
+
+    private sealed class ConfigurableFileDialogService : IFileDialogService
+    {
+        public string? SaveProjectPath { get; set; }
+        public string? OpenProjectPath { get; set; }
+        public Task<string?> ShowOpenProjectDialogAsync() => Task.FromResult(OpenProjectPath);
+        public Task<string?> ShowOpenImageDialogAsync() => Task.FromResult<string?>(null);
+        public Task<string?> ShowSaveProjectDialogAsync(string? defaultFileName = null) => Task.FromResult(SaveProjectPath);
+        public Task<string?> ShowExportImageDialogAsync(string defaultExtension = "png", string? defaultFileName = null) => Task.FromResult<string?>(null);
+        public Task<string?> ShowExportFolderDialogAsync(string? title = null) => Task.FromResult<string?>(null);
+    }
+
+    private sealed class ThrowingClipboardService : IClipboardService
+    {
+        public Task SetTextAsync(string text) => throw new InvalidOperationException("Clipboard locked");
+        public Task<string?> GetTextAsync() => throw new InvalidOperationException("Clipboard locked");
+        public Task SetPixelsAsync(PixelColor[] pixels, int width, int height) => throw new InvalidOperationException("Clipboard locked");
+        public Task<(PixelColor[] Pixels, int Width, int Height)?> GetPixelsAsync() => throw new InvalidOperationException("Clipboard locked");
+        public Task<bool> HasPixelsAsync() => Task.FromResult(false);
+    }
+
+    private sealed class ConfigurableUpdateService : IUpdateService
+    {
+        public string CurrentVersion => "1.0.0";
+        public bool InstallResult { get; set; }
+        public bool ShouldThrowOnInstall { get; set; }
+
+        public Task<UpdateCheckResult> CheckForUpdatesAsync(bool silent = true, CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(new UpdateCheckResult
+            {
+                Success = true,
+                CurrentVersion = CurrentVersion,
+                LatestVersion = "2.0.0",
+                IsUpdateAvailable = true,
+                DownloadUrl = "https://example.com/update.zip"
+            });
+        }
+
+        public void OpenDownloadPage(string url) { }
+
+        public Task<bool> DownloadAndInstallUpdateAsync(string downloadUrl, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
+        {
+            if (ShouldThrowOnInstall)
+            {
+                throw new InvalidOperationException("Download failed");
+            }
+            return Task.FromResult(InstallResult);
+        }
+    }
+
+    [Fact]
+    public async Task UndoBackToSavedBaseline_ClearsIsDirty_AndRedoRestoresIsDirty()
+    {
+        var projectSvc = new ConfigurableProjectService();
+        var dialogSvc = new ConfigurableFileDialogService { SaveProjectPath = "C:\\temp\\test.pxproj" };
+        using var vm = new MainViewModel(
+            projectSvc,
+            new ExportService(),
+            new AutosaveService(projectSvc),
+            dialogSvc,
+            new DummyClipboardService(),
+            new DummyUpdateService(),
+            new ThemeService(),
+            new UndoRedoService());
+
+        vm.IsDirty.Should().BeFalse();
+
+        // Mutate from empty undo stack -> IsDirty = true -> Undo -> IsDirty = false
+        vm.LayerViewModel.AddLayer();
+        vm.IsDirty.Should().BeTrue();
+
+        vm.HistoryViewModel.Undo();
+        vm.IsDirty.Should().BeFalse();
+
+        // Redo -> IsDirty = true, then Save -> new baseline
+        vm.HistoryViewModel.Redo();
+        vm.IsDirty.Should().BeTrue();
+        await vm.SaveProjectAsync();
+        vm.IsDirty.Should().BeFalse();
+
+        // Further edit -> IsDirty = true, undo back to saved baseline -> IsDirty = false
+        vm.AddShadow();
+        vm.IsDirty.Should().BeTrue();
+        vm.HistoryViewModel.Undo();
+        vm.IsDirty.Should().BeFalse();
+
+        // Undo past saved baseline -> IsDirty = true, redo back -> IsDirty = false
+        vm.HistoryViewModel.Undo();
+        vm.IsDirty.Should().BeTrue();
+        vm.HistoryViewModel.Redo();
+        vm.IsDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ConfirmDiscardOrSaveAsync_RespectsUserChoices_AndAbortsWhenSaveCancelledOrFailed()
+    {
+        var projectSvc = new ConfigurableProjectService();
+        var dialogSvc = new ConfigurableFileDialogService { SaveProjectPath = null };
+        using var vm = new MainViewModel(
+            projectSvc,
+            new ExportService(),
+            new AutosaveService(projectSvc),
+            dialogSvc,
+            new DummyClipboardService(),
+            new DummyUpdateService(),
+            new ThemeService(),
+            new UndoRedoService());
+
+        vm.LayerViewModel.AddLayer();
+        vm.IsDirty.Should().BeTrue();
+
+        // Cancel
+        vm.FileCoordinator.ConfirmUnsavedChangesAsync = () => Task.FromResult(UnsavedChangesChoice.Cancel);
+        (await vm.ConfirmDiscardOrSaveAsync()).Should().BeFalse();
+
+        // Save when user cancels Save As dialog -> aborted
+        vm.FileCoordinator.ConfirmUnsavedChangesAsync = () => Task.FromResult(UnsavedChangesChoice.Save);
+        (await vm.ConfirmDiscardOrSaveAsync()).Should().BeFalse();
+        vm.IsDirty.Should().BeTrue();
+
+        // Save when dialog returns path and write succeeds -> allowed
+        dialogSvc.SaveProjectPath = "C:\\temp\\saved.pxproj";
+        (await vm.ConfirmDiscardOrSaveAsync()).Should().BeTrue();
+        vm.IsDirty.Should().BeFalse();
+        projectSvc.SaveCallCount.Should().Be(1);
+
+        // DontSave -> allowed even when dirty
+        vm.LayerViewModel.AddLayer();
+        vm.FileCoordinator.ConfirmUnsavedChangesAsync = () => Task.FromResult(UnsavedChangesChoice.DontSave);
+        (await vm.ConfirmDiscardOrSaveAsync()).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SaveProjectAsAsync_UpdatesCurrentFilePathOnlyAfterSaveSucceeds()
+    {
+        var projectSvc = new ConfigurableProjectService { ShouldThrowOnSave = true };
+        var dialogSvc = new ConfigurableFileDialogService { SaveProjectPath = "C:\\temp\\broken.pxproj" };
+        using var vm = new MainViewModel(
+            projectSvc,
+            new ExportService(),
+            new AutosaveService(projectSvc),
+            dialogSvc,
+            new DummyClipboardService(),
+            new DummyUpdateService(),
+            new ThemeService(),
+            new UndoRedoService());
+
+        vm.CurrentFilePath.Should().BeNull();
+        await vm.SaveProjectAsAsync();
+
+        vm.CurrentFilePath.Should().BeNull("failed save must not mutate CurrentFilePath");
+
+        projectSvc.ShouldThrowOnSave = false;
+        await vm.SaveProjectAsAsync();
+        vm.CurrentFilePath.Should().Be("C:\\temp\\broken.pxproj");
+    }
+
+    [Fact]
+    public void NewProjectAndLoadProject_ResetTransientState_AndApplyEmptyProjectPalette()
+    {
+        using var vm = CreateMainViewModel();
+        vm.IsTiledMode = true;
+
+        using var refBmp = new SKBitmap(4, 4);
+        using var refStream = new MemoryStream();
+        refBmp.Encode(refStream, SKEncodedImageFormat.Png, 100);
+        refStream.Position = 0;
+        vm.CanvasViewModel.ReferenceOverlay.LoadFromStream(refStream, "ref.png");
+        vm.CanvasViewModel.ReferenceOverlay.HasImage.Should().BeTrue();
+
+        var activeLayer = vm.CanvasViewModel.Canvas.ActiveLayer!;
+        activeLayer.SetPixel(1, 1, PixelColor.Red);
+        vm.ToolViewModel.ToolContext = new PixelForge.Core.Tools.ToolContext(vm.CanvasViewModel.Canvas, activeLayer, new UndoRedoService());
+        vm.ToolViewModel.SelectTool(CanvasToolType.Transform);
+        vm.ToolViewModel.TransformTool.ActiveSession.Should().NotBeNull();
+
+        // Load project with empty palette -> must clear old palette and reset transient state
+        var emptyPaletteProject = new Project(16, 16)
+        {
+            Palette = new List<string>()
+        };
+        vm.LoadProject(emptyPaletteProject, "empty.pxproj");
+
+        vm.IsTiledMode.Should().BeFalse();
+        vm.CanvasViewModel.ReferenceOverlay.HasImage.Should().BeFalse();
+        vm.ToolViewModel.TransformTool.ActiveSession.Should().BeNull();
+        vm.PaletteViewModel.Colors.Should().BeEmpty();
+
+        // NewProject restores default palette and resets transient state
+        vm.IsTiledMode = true;
+        vm.NewProject(24, 24);
+        vm.IsTiledMode.Should().BeFalse();
+        vm.PaletteViewModel.Colors.Should().NotBeEmpty();
+    }
+
+    [Fact]
+    public void TileGridWidthAndHeight_AreBothAppliedFromSettings()
+    {
+        var settingsPath = Path.Combine(Path.GetTempPath(), $"pf_settings_{Guid.NewGuid():N}.json");
+        try
+        {
+            var settings = new AppSettingsService(settingsPath);
+            settings.TileGridWidth = 24;
+            settings.TileGridHeight = 12;
+
+            using var vm = new MainViewModel(
+                new ProjectService(),
+                new ExportService(),
+                new AutosaveService(new ProjectService()),
+                new DummyFileDialogService(),
+                new DummyClipboardService(),
+                new DummyUpdateService(),
+                new ThemeService(),
+                new UndoRedoService(),
+                settings);
+
+            vm.CanvasViewModel.TileGridWidth.Should().Be(24);
+            vm.CanvasViewModel.TileGridHeight.Should().Be(12);
+
+            var updated = settings.Data.Clone();
+            updated.TileGridWidth = 48;
+            updated.TileGridHeight = 16;
+            vm.ApplySettings(updated);
+
+            vm.CanvasViewModel.TileGridWidth.Should().Be(48);
+            vm.CanvasViewModel.TileGridHeight.Should().Be(16);
+        }
+        finally
+        {
+            if (File.Exists(settingsPath)) File.Delete(settingsPath);
+        }
+    }
+
+    [Fact]
+    public async Task UpdateViewModel_ApplyUpdateAsync_AlwaysClearsIsUpdatingOnFailureOrException()
+    {
+        var updateSvc = new ConfigurableUpdateService { InstallResult = false };
+        using var uvm = new UpdateViewModel(updateSvc);
+        await uvm.CheckForUpdatesAsync();
+        uvm.IsUpdateBannerVisible.Should().BeTrue();
+
+        await uvm.ApplyUpdateAsync();
+        uvm.IsUpdating.Should().BeFalse();
+
+        updateSvc.ShouldThrowOnInstall = true;
+        string? status = null;
+        uvm.StatusRequested += (_, msg) => status = msg;
+        await uvm.ApplyUpdateAsync();
+
+        uvm.IsUpdating.Should().BeFalse();
+        status.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public async Task ClipboardOperations_CatchExceptions_AndReportStatusMessage()
+    {
+        using var vm = new MainViewModel(
+            new ProjectService(),
+            new ExportService(),
+            new AutosaveService(new ProjectService()),
+            new DummyFileDialogService(),
+            new ThrowingClipboardService(),
+            new DummyUpdateService(),
+            new ThemeService(),
+            new UndoRedoService());
+
+        await vm.CopyAsync();
+        vm.StatusMessage.Should().Contain("Clipboard locked");
+
+        await vm.CutAsync();
+        vm.StatusMessage.Should().Contain("Clipboard locked");
+
+        await vm.PasteAsync();
+        vm.StatusMessage.Should().Contain("Clipboard locked");
+    }
+
+    [Fact]
+    public void ClearActiveLayer_SkipsEmptyLayer_WithoutAddingUndoStep()
+    {
+        using var vm = CreateMainViewModel();
+        vm.HistoryViewModel.CanUndo.Should().BeFalse();
+
+        vm.ClearActiveLayer();
+        vm.HistoryViewModel.CanUndo.Should().BeFalse();
+    }
+
+    [Fact]
+    public void MainWindow_XAML_Wave3Hardening_ExportBindingsTokensAndA11y()
+    {
+        var xamlPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "../../../../../src/PixelForge.App/Views/MainWindow.axaml");
+        if (!File.Exists(xamlPath))
+        {
+            xamlPath = Path.GetFullPath("src/PixelForge.App/Views/MainWindow.axaml");
+        }
+
+        var content = File.ReadAllText(xamlPath);
+        var doc = XDocument.Parse(content);
+
+        content.Should().NotContain("#0A0E17");
+        content.Should().NotContain("HotKey=\"Tab\"");
+        content.Should().NotContain("HotKey=\"Delete\"");
+        content.Should().NotContain("HotKey=\"Ctrl+C\"");
+        content.Should().NotContain("Property=\"Focusable\" Value=\"False\"");
+        content.Should().NotContain("FontSize=\"7\"");
+        content.Should().NotContain("FontSize=\"8\"");
+
+        content.Should().Contain("ExportGifCommand");
+        content.Should().Contain("ExportSpritesheetCommand");
+        content.Should().Contain("ExportPngSequenceCommand");
+        content.Should().Contain("Loc[Layers_Empty]");
+        content.Should().Contain("Loc[Status_Busy]");
+        content.Should().Contain("Loc[Ref_Overlay]");
+        content.Should().Contain("LayerItemViewModel");
+        content.Should().NotContain("IsChecked=\"{Binding CanvasViewModel.ReferenceOverlay.HasImage}\"");
+
+        doc.Root.Should().NotBeNull();
     }
 }
