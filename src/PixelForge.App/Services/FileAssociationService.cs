@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.Versioning;
 using Microsoft.Win32;
 
 namespace PixelForge.App.Services;
@@ -29,10 +28,15 @@ public static class FileAssociationService
 
         try
         {
-            var exePath = Environment.ProcessPath ?? Process.GetCurrentProcess().MainModule?.FileName;
-            if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
+            var exePath = GetValidApplicationExecutablePath();
+            if (exePath == null)
             {
                 return false;
+            }
+
+            if (IsAssociationRegisteredForExecutable(exePath))
+            {
+                return true;
             }
 
             var exeName = Path.GetFileName(exePath);
@@ -87,9 +91,55 @@ public static class FileAssociationService
     }
 
     /// <summary>
-    /// Checks whether .pxproj file association is currently registered for PixelForge in HKCU.
+    /// Checks whether .pxproj file association is currently registered in HKCU for the current PixelForge executable.
     /// </summary>
     public static bool IsAssociationRegistered()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+
+        var exePath = GetValidApplicationExecutablePath();
+        if (exePath == null) return false;
+
+        return IsAssociationRegisteredForExecutable(exePath);
+    }
+
+    public static bool IsDotNetHostExecutable(string? exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath))
+        {
+            return false;
+        }
+
+        string fileName = Path.GetFileName(exePath);
+        return string.Equals(fileName, "dotnet.exe", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(fileName, "dotnet", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? GetValidApplicationExecutablePath()
+    {
+        string? exePath = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(exePath))
+        {
+            using var currentProcess = Process.GetCurrentProcess();
+            exePath = currentProcess.MainModule?.FileName;
+        }
+
+        if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
+        {
+            return null;
+        }
+
+        // Do not register dotnet.exe host when running via `dotnet PixelForge.App.dll`
+        if (IsDotNetHostExecutable(exePath))
+        {
+            AppLogger.LogDebug("FileAssociation", $"Skipping file association registration for dotnet host '{exePath}'.");
+            return null;
+        }
+
+        return exePath;
+    }
+
+    private static bool IsAssociationRegisteredForExecutable(string exePath)
     {
         if (!OperatingSystem.IsWindows()) return false;
 
@@ -98,8 +148,17 @@ public static class FileAssociationService
             using var extKey = Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + Extension);
             if (extKey == null) return false;
 
-            var val = extKey.GetValue(string.Empty) as string;
-            return string.Equals(val, ProgId, StringComparison.OrdinalIgnoreCase);
+            var progIdVal = extKey.GetValue(string.Empty) as string;
+            if (!string.Equals(progIdVal, ProgId, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            using var cmdKey = Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + ProgId + @"\shell\open\command");
+            var registeredCommand = cmdKey?.GetValue(string.Empty) as string;
+            var expectedCommand = $"\"{exePath}\" \"%1\"";
+
+            return string.Equals(registeredCommand, expectedCommand, StringComparison.OrdinalIgnoreCase);
         }
         catch
         {

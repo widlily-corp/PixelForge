@@ -20,11 +20,13 @@ public partial class App : Application
     public override void OnFrameworkInitializationCompleted()
     {
         AppLogger.LogInfo("App", "OnFrameworkInitializationCompleted started.");
+        AppLogger.AttachUiThreadExceptionHandler();
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             // Prevent immediate app exit while transitioning from Splash to MainWindow
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            desktop.Exit += (_, _) => DisposeServices();
 
             // Detect command-line argument for file opening (e.g. double-click in Windows Explorer)
             string? initialFilePath = null;
@@ -73,16 +75,19 @@ public partial class App : Application
                                 await mainVm.OpenProjectFromFileAsync(initialFilePath);
                             }
 
-                            // Silently register .pxproj Windows file association in background
+                            // Silently register .pxproj Windows file association in background if needed
                             _ = Task.Run(() =>
                             {
                                 try
                                 {
-                                    FileAssociationService.RegisterAssociation();
+                                    if (!FileAssociationService.IsAssociationRegistered())
+                                    {
+                                        FileAssociationService.RegisterAssociation();
+                                    }
                                 }
-                                catch
+                                catch (Exception assocEx)
                                 {
-                                    // Suppress on non-Windows/restricted
+                                    AppLogger.LogDebug("FileAssociation", $"Background association check failed: {assocEx.Message}");
                                 }
                             });
                         }
@@ -96,22 +101,46 @@ public partial class App : Application
                 catch (Exception ex)
                 {
                     AppLogger.LogFatal("Bootstrapper", "Critical bootstrap failure encountered!", ex);
-                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    try
                     {
-                        try
+                        await Dispatcher.UIThread.InvokeAsync(() =>
                         {
-                            splash.Close();
-                        }
-                        catch
-                        {
-                            // Ignore secondary errors on close
-                        }
-                        desktop.Shutdown(-1);
-                    });
+                            try
+                            {
+                                splash.Close();
+                            }
+                            catch
+                            {
+                                // Ignore secondary errors on close
+                            }
+                            desktop.Shutdown(-1);
+                        });
+                    }
+                    catch (Exception shutdownEx)
+                    {
+                        AppLogger.LogFatal("Bootstrapper", "Failed to dispatch shutdown after bootstrap failure.", shutdownEx);
+                    }
                 }
             });
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private static void DisposeServices()
+    {
+        if (Services is IDisposable disposable)
+        {
+            try
+            {
+                Services = null!;
+                disposable.Dispose();
+                AppLogger.LogInfo("App", "DI ServiceProvider disposed cleanly on application exit.");
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("App", "Error disposing DI ServiceProvider on exit.", ex);
+            }
+        }
     }
 }

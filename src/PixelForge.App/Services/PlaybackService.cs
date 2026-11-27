@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using PixelForge.App.ViewModels;
@@ -13,10 +14,12 @@ namespace PixelForge.App.Services;
 public partial class PlaybackService : ObservableObject, IPlaybackService, IDisposable
 {
     private readonly DispatcherTimer _timer;
+    private readonly Stopwatch _playbackStopwatch = new();
     private PixelCanvas? _canvas;
     private CanvasViewModel? _canvasViewModel;
     private bool _pingPongReversing;
     private int _repeatCycle;
+    private double _targetElapsedMs;
     private bool _disposed;
 
     [ObservableProperty]
@@ -65,12 +68,18 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
         get => _canvasViewModel;
         set
         {
+            if (_disposed && value != null)
+            {
+                return;
+            }
+
             if (_canvasViewModel != value)
             {
                 if (_canvasViewModel != null)
                 {
                     _canvasViewModel.PlaybackStopRequested -= OnPlaybackStopRequested;
                     _canvasViewModel.PropertyChanged -= OnCanvasViewModelPropertyChanged;
+                    _canvasViewModel.IsPlaying = false;
                 }
 
                 _canvasViewModel = value;
@@ -104,7 +113,7 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
     {
         if (IsPlaying && Canvas?.CurrentFrame != null)
         {
-            _timer.Interval = CalculateInterval(Canvas.CurrentFrame.DurationMs, value);
+            ResyncTimerInterval(Canvas.CurrentFrame.DurationMs, value);
         }
     }
 
@@ -112,6 +121,11 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
     {
         ResetPingPong();
         _repeatCycle = 0;
+
+        if (IsPlaying && Canvas != null && IsSingleActiveFrame(Canvas, value))
+        {
+            Pause();
+        }
     }
 
     partial void OnIsPlayingChanged(bool value)
@@ -127,12 +141,14 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
     public void Attach(CanvasViewModel canvasViewModel)
     {
         ArgumentNullException.ThrowIfNull(canvasViewModel);
+        if (_disposed) return;
         CanvasViewModel = canvasViewModel;
     }
 
     public void Attach(PixelCanvas canvas)
     {
         ArgumentNullException.ThrowIfNull(canvas);
+        if (_disposed) return;
         Canvas = canvas;
     }
 
@@ -145,12 +161,7 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
 
     public void Play()
     {
-        if (IsPlaying || Canvas == null)
-        {
-            return;
-        }
-
-        if (Canvas.Frames.Count <= 1 && !IsLooping)
+        if (_disposed || IsPlaying || Canvas == null || Canvas.Frames.Count <= 1)
         {
             return;
         }
@@ -158,11 +169,20 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
         _repeatCycle = 0;
         ResetPingPong();
 
-        // If active tag set, ensure current frame is inside tag range before starting
-        if (ActiveTag != null && Canvas.Frames.Count > 0)
+        // If active tag set, ensure current frame is inside tag range and tag has >1 frame
+        if (ActiveTag != null)
         {
             int minFrame = Math.Clamp(Math.Min(ActiveTag.FromFrame, ActiveTag.ToFrame), 0, Canvas.Frames.Count - 1);
             int maxFrame = Math.Clamp(Math.Max(ActiveTag.FromFrame, ActiveTag.ToFrame), 0, Canvas.Frames.Count - 1);
+
+            if (minFrame == maxFrame)
+            {
+                if (Canvas.CurrentFrameIndex != minFrame)
+                {
+                    Canvas.SwitchToFrame(minFrame);
+                }
+                return;
+            }
 
             if (Canvas.CurrentFrameIndex < minFrame || Canvas.CurrentFrameIndex > maxFrame)
             {
@@ -172,7 +192,10 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
         }
 
         int duration = Canvas.CurrentFrame?.DurationMs ?? 100;
-        _timer.Interval = CalculateInterval(duration, SpeedMultiplier);
+        TimeSpan interval = CalculateInterval(duration, SpeedMultiplier);
+        _playbackStopwatch.Restart();
+        _targetElapsedMs = interval.TotalMilliseconds;
+        _timer.Interval = interval;
         _timer.Start();
 
         IsPlaying = true;
@@ -185,12 +208,15 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
             return;
         }
 
-        _timer.Stop();
+        _playbackStopwatch.Stop();
+        StopTimerSafely();
         IsPlaying = false;
     }
 
     public void TogglePlay()
     {
+        if (_disposed) return;
+
         if (IsPlaying)
         {
             Pause();
@@ -203,7 +229,7 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
 
     public void StepForward()
     {
-        if (Canvas == null || Canvas.Frames.Count == 0)
+        if (_disposed || Canvas == null || Canvas.Frames.Count == 0)
         {
             return;
         }
@@ -225,16 +251,19 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
         }
         else if (IsPlaying && Canvas.CurrentFrame != null)
         {
-            _timer.Interval = CalculateInterval(Canvas.CurrentFrame.DurationMs, SpeedMultiplier);
+            ResyncTimerInterval(Canvas.CurrentFrame.DurationMs, SpeedMultiplier);
         }
     }
 
     public void StepBackward()
     {
-        if (Canvas == null || Canvas.Frames.Count == 0)
+        if (_disposed || Canvas == null || Canvas.Frames.Count == 0)
         {
             return;
         }
+
+        _repeatCycle = 0;
+        ResetPingPong();
 
         int prevIdx;
         int count = Canvas.Frames.Count;
@@ -244,17 +273,39 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
             int minFrame = Math.Clamp(Math.Min(ActiveTag.FromFrame, ActiveTag.ToFrame), 0, count - 1);
             int maxFrame = Math.Clamp(Math.Max(ActiveTag.FromFrame, ActiveTag.ToFrame), 0, count - 1);
 
-            if (Canvas.CurrentFrameIndex > minFrame && Canvas.CurrentFrameIndex <= maxFrame)
+            if (minFrame == maxFrame)
             {
-                prevIdx = Canvas.CurrentFrameIndex - 1;
+                prevIdx = minFrame;
             }
-            else if (IsLooping)
+            else if (ActiveTag.LoopMode == AnimationLoopMode.Reverse)
             {
-                prevIdx = maxFrame;
+                if (Canvas.CurrentFrameIndex >= minFrame && Canvas.CurrentFrameIndex < maxFrame)
+                {
+                    prevIdx = Canvas.CurrentFrameIndex + 1;
+                }
+                else if (Canvas.CurrentFrameIndex == maxFrame)
+                {
+                    prevIdx = IsLooping ? minFrame : maxFrame;
+                }
+                else
+                {
+                    prevIdx = maxFrame;
+                }
             }
             else
             {
-                prevIdx = minFrame;
+                if (Canvas.CurrentFrameIndex > minFrame && Canvas.CurrentFrameIndex <= maxFrame)
+                {
+                    prevIdx = Canvas.CurrentFrameIndex - 1;
+                }
+                else if (IsLooping)
+                {
+                    prevIdx = maxFrame;
+                }
+                else
+                {
+                    prevIdx = minFrame;
+                }
             }
         }
         else
@@ -277,7 +328,7 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
 
         if (IsPlaying && Canvas.CurrentFrame != null)
         {
-            _timer.Interval = CalculateInterval(Canvas.CurrentFrame.DurationMs, SpeedMultiplier);
+            ResyncTimerInterval(Canvas.CurrentFrame.DurationMs, SpeedMultiplier);
         }
     }
 
@@ -291,7 +342,7 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
     /// </summary>
     public void Tick()
     {
-        if (!IsPlaying || Canvas == null || Canvas.Frames.Count == 0)
+        if (_disposed || !IsPlaying || Canvas == null || Canvas.Frames.Count <= 1)
         {
             Pause();
             return;
@@ -315,11 +366,82 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
         }
 
         int newDuration = Canvas.CurrentFrame?.DurationMs ?? 100;
-        _timer.Interval = CalculateInterval(newDuration, SpeedMultiplier);
+        double nominalMs = CalculateInterval(newDuration, SpeedMultiplier).TotalMilliseconds;
+        UpdateTimerIntervalWithDriftCompensation(nominalMs);
+    }
+
+    private void UpdateTimerIntervalWithDriftCompensation(double nominalMs)
+    {
+        if (!_playbackStopwatch.IsRunning)
+        {
+            _playbackStopwatch.Restart();
+            _targetElapsedMs = nominalMs;
+            _timer.Interval = TimeSpan.FromMilliseconds(nominalMs);
+            return;
+        }
+
+        double nowMs = _playbackStopwatch.Elapsed.TotalMilliseconds;
+        _targetElapsedMs += nominalMs;
+        double compensatedMs = _targetElapsedMs - nowMs;
+
+        // Resync if significantly behind (e.g. OS suspend/breakpoint) or invoked early (unit tests)
+        if (compensatedMs < -nominalMs || compensatedMs > nominalMs * 1.5)
+        {
+            _targetElapsedMs = nowMs + nominalMs;
+            compensatedMs = nominalMs;
+        }
+
+        double clampedMs = Math.Max(10.0, Math.Round(compensatedMs));
+        _timer.Interval = TimeSpan.FromMilliseconds(clampedMs);
+    }
+
+    private void ResyncTimerInterval(int durationMs, double speedMultiplier)
+    {
+        TimeSpan interval = CalculateInterval(durationMs, speedMultiplier);
+        if (_playbackStopwatch.IsRunning)
+        {
+            _targetElapsedMs = _playbackStopwatch.Elapsed.TotalMilliseconds + interval.TotalMilliseconds;
+        }
+        _timer.Interval = interval;
+    }
+
+    private static bool IsSingleActiveFrame(PixelCanvas canvas, AnimationTag? tag)
+    {
+        if (canvas.Frames.Count <= 1)
+        {
+            return true;
+        }
+
+        if (tag == null)
+        {
+            return false;
+        }
+
+        int minFrame = Math.Clamp(Math.Min(tag.FromFrame, tag.ToFrame), 0, canvas.Frames.Count - 1);
+        int maxFrame = Math.Clamp(Math.Max(tag.FromFrame, tag.ToFrame), 0, canvas.Frames.Count - 1);
+        return minFrame == maxFrame;
+    }
+
+    private void StopTimerSafely()
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            _timer.Stop();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(() => _timer.Stop());
+        }
     }
 
     private void OnTimerTick(object? sender, EventArgs e)
     {
+        if (_disposed)
+        {
+            StopTimerSafely();
+            return;
+        }
+
         Tick();
     }
 
@@ -390,7 +512,7 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
 
         if (frameCount <= 1)
         {
-            shouldStop = !isLooping;
+            shouldStop = true;
             return 0;
         }
 
@@ -426,7 +548,7 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
 
         if (tagMin == tagMax)
         {
-            shouldStop = !isLooping;
+            shouldStop = true;
             return tagMin;
         }
 
@@ -551,8 +673,22 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
         }
 
         _disposed = true;
-        Pause();
-        _timer.Tick -= OnTimerTick;
+        _playbackStopwatch.Stop();
+        IsPlaying = false;
+
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            _timer.Stop();
+            _timer.Tick -= OnTimerTick;
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                _timer.Stop();
+                _timer.Tick -= OnTimerTick;
+            });
+        }
 
         if (_canvas != null)
         {
@@ -564,6 +700,7 @@ public partial class PlaybackService : ObservableObject, IPlaybackService, IDisp
         {
             _canvasViewModel.PlaybackStopRequested -= OnPlaybackStopRequested;
             _canvasViewModel.PropertyChanged -= OnCanvasViewModelPropertyChanged;
+            _canvasViewModel.IsPlaying = false;
             _canvasViewModel = null;
         }
 

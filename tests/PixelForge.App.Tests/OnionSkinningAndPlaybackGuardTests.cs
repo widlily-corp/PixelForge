@@ -1,6 +1,10 @@
 using System;
+using System.Globalization;
+using Avalonia.Media;
 using FluentAssertions;
 using PixelForge.App.Controls;
+using PixelForge.App.Converters;
+using PixelForge.App.Services;
 using PixelForge.App.ViewModels;
 using PixelForge.Core.Models;
 using Xunit;
@@ -106,5 +110,43 @@ public class OnionSkinningAndPlaybackGuardTests
 
         control.IsPlaying = false;
         control.IsPlaying.Should().BeFalse();
+    }
+
+    [Fact]
+    public void PixelColorToBrushConverter_CachesRepeatedColorInstances()
+    {
+        // Arrange
+        var converter = PixelColorToBrushConverter.Instance;
+        var color = new PixelColor(12, 34, 56, 255);
+
+        // Act
+        var first = converter.Convert(color, typeof(IBrush), null, CultureInfo.InvariantCulture);
+        var second = converter.Convert(color, typeof(IBrush), null, CultureInfo.InvariantCulture);
+        var fallback = converter.Convert("not-a-color", typeof(IBrush), null, CultureInfo.InvariantCulture);
+
+        // Assert
+        first.Should().BeSameAs(second);
+        fallback.Should().Be(Brushes.Transparent);
+    }
+
+    [Fact]
+    public async Task ClipboardService_RejectsInvalidDimensions_AndRoundTripsMemoryBuffer()
+    {
+        // Arrange
+        var service = new ClipboardService();
+        var pixels = new[] { new PixelColor(255, 10, 20, 255), new PixelColor(0, 128, 255, 200) };
+
+        // Act & Assert: invalid dimensions
+        await Assert.ThrowsAsync<ArgumentException>(() => service.SetPixelsAsync(pixels, 0, 2));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.SetPixelsAsync(pixels, 20000, 1));
+
+        // Act & Assert: valid roundtrip via memory buffer fallback
+        await service.SetPixelsAsync(pixels, 2, 1);
+        (await service.HasPixelsAsync()).Should().BeTrue();
+        var fetched = await service.GetPixelsAsync();
+        fetched.Should().NotBeNull();
+        fetched!.Value.Width.Should().Be(2);
+        fetched.Value.Height.Should().Be(1);
+        fetched.Value.Pixels.Should().Equal(pixels);
     }
 }

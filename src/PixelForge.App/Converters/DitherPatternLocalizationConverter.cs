@@ -19,31 +19,21 @@ public class DitherPatternLocalizationConverter : IValueConverter
     /// <inheritdoc/>
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is DitherPattern pattern)
+        DitherPattern? pattern = value switch
         {
-            string key = "Dither_" + pattern.ToString();
-            string localized = LocalizationService.Instance[key];
-            return string.IsNullOrEmpty(localized) || string.Equals(localized, key, StringComparison.OrdinalIgnoreCase)
-                ? pattern.ToString()
-                : localized;
-        }
+            DitherPattern p => p,
+            string str when Enum.TryParse<DitherPattern>(str, ignoreCase: true, out var parsed) => parsed,
+            int intVal when Enum.IsDefined(typeof(DitherPattern), intVal) => (DitherPattern)intVal,
+            _ => null
+        };
 
-        if (value is string str && Enum.TryParse<DitherPattern>(str, true, out var parsed))
+        if (pattern.HasValue)
         {
-            string key = "Dither_" + parsed.ToString();
+            string enumName = pattern.Value.ToString();
+            string key = "Dither_" + enumName;
             string localized = LocalizationService.Instance[key];
             return string.IsNullOrEmpty(localized) || string.Equals(localized, key, StringComparison.OrdinalIgnoreCase)
-                ? parsed.ToString()
-                : localized;
-        }
-
-        if (value is int intVal && Enum.IsDefined(typeof(DitherPattern), intVal))
-        {
-            var patternFromInt = (DitherPattern)intVal;
-            string key = "Dither_" + patternFromInt.ToString();
-            string localized = LocalizationService.Instance[key];
-            return string.IsNullOrEmpty(localized) || string.Equals(localized, key, StringComparison.OrdinalIgnoreCase)
-                ? patternFromInt.ToString()
+                ? enumName
                 : localized;
         }
 

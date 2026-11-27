@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Platform.Storage;
+using PixelForge.Core.Localization;
 
 namespace PixelForge.App.Services;
 
@@ -38,10 +39,21 @@ public class FileDialogService : IFileDialogService
     {
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            return desktop.MainWindow?.StorageProvider;
+            var targetWindow = desktop.Windows.LastOrDefault(w => w.IsActive)
+                ?? desktop.Windows.LastOrDefault(w => w.IsVisible)
+                ?? desktop.MainWindow;
+            return targetWindow?.StorageProvider;
         }
 
         return null;
+    }
+
+    private static string GetLocalizedTitle(string key, string fallback)
+    {
+        string value = LocalizationService.Instance.Get(key);
+        return string.IsNullOrEmpty(value) || string.Equals(value, key, StringComparison.Ordinal)
+            ? fallback
+            : value;
     }
 
     public async Task<string?> ShowOpenProjectDialogAsync()
@@ -54,12 +66,12 @@ public class FileDialogService : IFileDialogService
 
         var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Open PixelForge Project",
+            Title = GetLocalizedTitle("Dialog_OpenProject", "Open PixelForge Project"),
             AllowMultiple = false,
             FileTypeFilter = new[] { PxProjFileType, FilePickerFileTypes.All }
         }).ConfigureAwait(false);
 
-        return files.Count > 0 ? files[0].Path.LocalPath : null;
+        return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
 
     public async Task<string?> ShowOpenImageDialogAsync()
@@ -72,12 +84,12 @@ public class FileDialogService : IFileDialogService
 
         var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Open Reference Image",
+            Title = GetLocalizedTitle("Dialog_OpenImage", "Open Reference Image"),
             AllowMultiple = false,
             FileTypeFilter = new[] { ImageFilesType, FilePickerFileTypes.ImageAll, FilePickerFileTypes.All }
         }).ConfigureAwait(false);
 
-        return files.Count > 0 ? files[0].Path.LocalPath : null;
+        return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
 
     public async Task<string?> ShowSaveProjectDialogAsync(string? defaultFileName = null)
@@ -90,13 +102,13 @@ public class FileDialogService : IFileDialogService
 
         var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = "Save Project",
+            Title = GetLocalizedTitle("Dialog_SaveProject", "Save Project"),
             DefaultExtension = "pxproj",
             SuggestedFileName = defaultFileName ?? "untitled.pxproj",
             FileTypeChoices = new[] { PxProjFileType, FilePickerFileTypes.All }
         }).ConfigureAwait(false);
 
-        return file?.Path.LocalPath;
+        return file?.TryGetLocalPath();
     }
 
     public async Task<string?> ShowExportImageDialogAsync(string defaultExtension = "png", string? defaultFileName = null)
@@ -118,16 +130,21 @@ public class FileDialogService : IFileDialogService
 
         string ext = isGif ? "gif" : (isBmp ? "bmp" : "png");
         string defaultName = defaultFileName ?? (isGif ? "animation.gif" : (isBmp ? "export.bmp" : "export.png"));
+        string title = isGif
+            ? GetLocalizedTitle("Dialog_ExportGif", "Export Animated GIF")
+            : isBmp
+                ? GetLocalizedTitle("Dialog_ExportBmp", "Export Canvas Image")
+                : GetLocalizedTitle("Dialog_ExportPng", "Export Canvas Image");
 
         var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = isGif ? "Export Animated GIF" : "Export Canvas Image",
+            Title = title,
             DefaultExtension = ext,
             SuggestedFileName = defaultName,
             FileTypeChoices = choices
         }).ConfigureAwait(false);
 
-        return file?.Path.LocalPath;
+        return file?.TryGetLocalPath();
     }
 
     public async Task<string?> ShowExportFolderDialogAsync(string? title = null)
@@ -140,10 +157,10 @@ public class FileDialogService : IFileDialogService
 
         var folders = await storage.OpenFolderPickerAsync(new FolderPickerOpenOptions
         {
-            Title = title ?? "Select Export Folder",
+            Title = title ?? GetLocalizedTitle("Dialog_ExportPngSequence", "Select Export Folder"),
             AllowMultiple = false
         }).ConfigureAwait(false);
 
-        return folders.Count > 0 ? folders[0].Path.LocalPath : null;
+        return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
     }
 }

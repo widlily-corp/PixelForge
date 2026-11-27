@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using PixelForge.App.Controls;
@@ -12,28 +13,24 @@ namespace PixelForge.App.Services;
 /// <summary>
 /// Orchestrates the asynchronous, multi-stage application bootstrapping process:
 /// expands and locks RAM working set, pre-JITs hot paths, pre-warms Avalonia UI and Skia surfaces,
-/// and smoothly transitions from SplashWindow to MainWindow.
+/// and transitions from SplashWindow to MainWindow at native hardware speed.
 /// </summary>
 public class AppBootstrapper
 {
     private readonly Action<PreloadProgress>? _onProgress;
-    private readonly TimeSpan _minimumSplashDuration;
 
-    public AppBootstrapper(Action<PreloadProgress>? onProgress = null, TimeSpan? minimumSplashDuration = null)
+    public AppBootstrapper(Action<PreloadProgress>? onProgress = null)
     {
         _onProgress = onProgress;
-        _minimumSplashDuration = minimumSplashDuration ?? TimeSpan.FromSeconds(5.0);
     }
 
     /// <summary>
-    /// Executes the full bootstrap sequence and constructs the prepared MainWindow,
-    /// smoothly pacing progress presentation across the minimum splash duration (~5 seconds)
-    /// so the user clearly perceives all preloading, JIT, and RAM-locking phases.
+    /// Executes the full bootstrap sequence and constructs the prepared MainWindow.
     /// </summary>
     public async Task<MainWindow> BootstrapAsync(CancellationToken cancellationToken = default)
     {
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        AppLogger.LogInfo("Bootstrap", $"Starting Core subsystem preloading with minimum splash duration: {_minimumSplashDuration.TotalSeconds:F1}s");
+        var sw = Stopwatch.StartNew();
+        AppLogger.LogInfo("Bootstrap", "Starting Core subsystem preloading.");
 
         void Report(int percent, string stage, string detail)
         {
@@ -43,46 +40,48 @@ public class AppBootstrapper
 
         var loc = LocalizationService.Instance;
 
-        // Stage 1: Allocating Working Set & RAM Matrix (0% -> 20%)
-        Report(8, loc.Get("Splash_StageRam"), loc.Get("Splash_StageRamDetail"));
-        await PacedDelayAsync(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
+        // Stage 1-2: Working Set expansion, memory preloading, core Pre-JIT, and Skia warmup (10% -> 55%)
+        Report(10, loc.Get("Splash_StageRam"), loc.Get("Splash_StageRamDetail"));
 
-        Report(18, loc.Get("Splash_StageRam"), loc.Get("Splash_StageRamDetail"));
-        await PacedDelayAsync(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
+        var preloadProgress = new SynchronousProgress<PreloadProgress>(p =>
+        {
+            int mappedPercent = 10 + (int)Math.Round(Math.Clamp(p.Percentage, 0, 100) * 0.45);
+            if (p.Percentage < 25)
+            {
+                Report(mappedPercent, loc.Get("Splash_StageRam"), loc.Get("Splash_StageRamDetail"));
+            }
+            else if (p.Percentage < 50)
+            {
+                Report(mappedPercent, loc.Get("Splash_StageLock"), loc.Get("Splash_StageLockDetail"));
+            }
+            else if (p.Percentage < 75)
+            {
+                Report(mappedPercent, loc.Get("Splash_StageJit"), loc.Get("Splash_StageJitDetail"));
+            }
+            else
+            {
+                Report(mappedPercent, loc.Get("Splash_StageSkia"), loc.Get("Splash_StageSkiaDetail"));
+            }
+        });
 
-        // Stage 2: Locking Assemblies & Memory Pages into Physical RAM (20% -> 45%)
-        Report(28, loc.Get("Splash_StageLock"), loc.Get("Splash_StageLockDetail"));
-        var preloadTask = MemoryPreloadService.Instance.PreloadAsync(null, cancellationToken);
-        await PacedDelayAsync(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
-
-        Report(38, loc.Get("Splash_StageLock"), loc.Get("Splash_StageLockDetail"));
-        await PacedDelayAsync(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
-        await preloadTask.ConfigureAwait(false);
+        await MemoryPreloadService.Instance.PreloadAsync(preloadProgress, cancellationToken).ConfigureAwait(false);
         AppLogger.LogInfo("Bootstrap", "Core memory preloading complete.");
 
-        // Stage 3: Pre-JIT Compiling Hot Paths (45% -> 70%)
-        Report(50, loc.Get("Splash_StageJit"), loc.Get("Splash_StageJitDetail"));
+        // Stage 3: Pre-JIT Compiling App Hot Paths (60%)
+        Report(60, loc.Get("Splash_StageJit"), loc.Get("Splash_StageJitDetail"));
         PreJitAppTypes();
-        await PacedDelayAsync(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
-
-        Report(65, loc.Get("Splash_StageJit"), loc.Get("Splash_StageJitDetail"));
-        await PacedDelayAsync(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
         AppLogger.LogInfo("Bootstrap", "App types Pre-JIT complete.");
 
-        // Stage 4: Building Service Matrix & DI Container (70% -> 88%)
-        Report(75, loc.Get("Splash_StageSkia"), loc.Get("Splash_StageSkiaDetail"));
+        // Stage 4: Building Service Matrix & DI Container (75%)
+        Report(75, loc.Get("Splash_StageServices"), loc.Get("Splash_StageServicesDetail"));
         var services = new ServiceCollection();
         ConfigureServices(services);
         var serviceProvider = services.BuildServiceProvider();
         App.Services = serviceProvider;
-        await PacedDelayAsync(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
-
-        Report(85, loc.Get("Splash_StageServices"), loc.Get("Splash_StageServicesDetail"));
-        await PacedDelayAsync(TimeSpan.FromMilliseconds(500), cancellationToken).ConfigureAwait(false);
         AppLogger.LogInfo("Bootstrap", "Dependency Injection container built.");
 
-        // Stage 5: Preparing Studio Workspace & MainWindow (88% -> 98%)
-        Report(92, loc.Get("Splash_StageStudio"), loc.Get("Splash_StageStudioDetail"));
+        // Stage 5: Preparing Studio Workspace & MainWindow (88%)
+        Report(88, loc.Get("Splash_StageStudio"), loc.Get("Splash_StageStudioDetail"));
         MainWindow? mainWindow = null;
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
@@ -95,32 +94,33 @@ public class AppBootstrapper
             };
             AppLogger.LogInfo("Bootstrap", "MainWindow instantiated successfully.");
         });
-        await PacedDelayAsync(TimeSpan.FromMilliseconds(400), cancellationToken).ConfigureAwait(false);
 
-        Report(98, "Preparing Studio Workspace", "Finalizing GPU render target and layer composite...");
-        await PacedDelayAsync(TimeSpan.FromMilliseconds(300), cancellationToken).ConfigureAwait(false);
+        // Finalizing & Ready (98% -> 100%)
+        Report(
+            98,
+            GetLocalizedOrFallback(loc, "Splash_StageFinish", "Finalizing Studio Workspace"),
+            GetLocalizedOrFallback(loc, "Splash_StageFinishDetail", "Preparing GPU render target and layer composite..."));
 
-        // Ensure minimum duration is respected (~5 seconds)
-        var remaining = _minimumSplashDuration - sw.Elapsed;
-        if (remaining > TimeSpan.Zero)
-        {
-            await Task.Delay(remaining, cancellationToken).ConfigureAwait(false);
-        }
-
-        // Ready to Create (100%)
-        Report(100, "Ready to Create", "PixelForge Studio ready.");
-        await Task.Delay(250, cancellationToken).ConfigureAwait(false);
+        Report(
+            100,
+            GetLocalizedOrFallback(loc, "Splash_Ready", "Ready to Create"),
+            GetLocalizedOrFallback(loc, "Splash_ReadyDetail", "PixelForge Studio ready."));
 
         AppLogger.LogInfo("Bootstrap", $"BootstrapAsync completed successfully in {sw.ElapsedMilliseconds} ms.");
         return mainWindow!;
     }
 
-    private async Task PacedDelayAsync(TimeSpan delay, CancellationToken cancellationToken)
+    private static string GetLocalizedOrFallback(LocalizationService loc, string key, string fallback)
     {
-        if (_minimumSplashDuration > TimeSpan.Zero && delay > TimeSpan.Zero)
-        {
-            await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
-        }
+        string value = loc.Get(key);
+        return string.IsNullOrEmpty(value) || string.Equals(value, key, StringComparison.Ordinal)
+            ? fallback
+            : value;
+    }
+
+    private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
     }
 
     private static void PreJitAppTypes()

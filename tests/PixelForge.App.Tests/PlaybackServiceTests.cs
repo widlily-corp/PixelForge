@@ -302,4 +302,130 @@ public class PlaybackServiceTests
         previewVm.IsSpeed2.Should().BeTrue();
         previewVm.IsSpeed1.Should().BeFalse();
     }
+
+    [Fact]
+    public void Play_WithSingleFrameCanvasOrSingleFrameTag_DoesNotStartPlaying()
+    {
+        // Arrange: single-frame canvas with looping enabled
+        var singleFrameCanvas = new PixelCanvas(4, 4);
+        using var service = new PlaybackService { IsLooping = true };
+        service.Attach(singleFrameCanvas);
+
+        // Act
+        service.Play();
+
+        // Assert
+        service.IsPlaying.Should().BeFalse();
+
+        // Arrange: multi-frame canvas with single-frame active tag
+        singleFrameCanvas.AddFrame(durationMs: 100);
+        singleFrameCanvas.AddFrame(durationMs: 100);
+        service.ActiveTag = new AnimationTag { FromFrame = 1, ToFrame = 1, LoopMode = AnimationLoopMode.Forward };
+
+        // Act
+        service.Play();
+
+        // Assert
+        service.IsPlaying.Should().BeFalse();
+        singleFrameCanvas.CurrentFrameIndex.Should().Be(1);
+    }
+
+    [Fact]
+    public void CalculateNextFrameIndex_SingleFrameOrEqualTagBounds_AlwaysStopsEvenWhenLooping()
+    {
+        // Arrange
+        bool pingPong = false;
+        int repeat = 0;
+        var singleFrameTag = new AnimationTag { FromFrame = 1, ToFrame = 1, LoopMode = AnimationLoopMode.Forward };
+
+        // Act
+        int nextSingle = PlaybackService.CalculateNextFrameIndex(0, 1, null, isLooping: true, ref pingPong, ref repeat, out bool stopSingle);
+        int nextTag = PlaybackService.CalculateNextFrameIndex(1, 3, singleFrameTag, isLooping: true, ref pingPong, ref repeat, out bool stopTag);
+
+        // Assert
+        nextSingle.Should().Be(0);
+        stopSingle.Should().BeTrue();
+        nextTag.Should().Be(1);
+        stopTag.Should().BeTrue();
+    }
+
+    [Fact]
+    public void StepBackward_WithReverseTag_HonorsLoopModeAndResetsRepeatState()
+    {
+        // Arrange
+        var canvas = new PixelCanvas(4, 4);
+        canvas.AddFrame(100);
+        canvas.AddFrame(100);
+        canvas.AddFrame(100); // 4 frames: [0, 1, 2, 3]
+        canvas.SwitchToFrame(1);
+
+        var reverseTag = new AnimationTag
+        {
+            FromFrame = 1,
+            ToFrame = 3,
+            LoopMode = AnimationLoopMode.Reverse
+        };
+
+        using var service = new PlaybackService
+        {
+            IsLooping = true,
+            ActiveTag = reverseTag
+        };
+        service.Attach(canvas);
+
+        // Act & Assert: in Reverse tag mode, StepBackward moves opposite to playback (1 -> 2 -> 3 -> 1)
+        service.StepBackward();
+        canvas.CurrentFrameIndex.Should().Be(2);
+
+        service.StepBackward();
+        canvas.CurrentFrameIndex.Should().Be(3);
+
+        service.StepBackward();
+        canvas.CurrentFrameIndex.Should().Be(1);
+    }
+
+    [Fact]
+    public void CanvasViewModelReplacement_ClearsIsPlayingOnPreviousViewModel()
+    {
+        // Arrange
+        var canvas1 = new PixelCanvas(4, 4);
+        canvas1.AddFrame(100);
+        var vm1 = new CanvasViewModel(canvas1);
+
+        var canvas2 = new PixelCanvas(4, 4);
+        canvas2.AddFrame(100);
+        var vm2 = new CanvasViewModel(canvas2);
+
+        using var service = new PlaybackService();
+        service.Attach(vm1);
+        service.Play();
+        vm1.IsPlaying.Should().BeTrue();
+
+        // Act
+        service.Attach(vm2);
+
+        // Assert
+        vm1.IsPlaying.Should().BeFalse();
+        vm2.IsPlaying.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Dispose_StopsPlaybackAndIgnoresSubsequentPlay()
+    {
+        // Arrange
+        var canvas = new PixelCanvas(4, 4);
+        canvas.AddFrame(100);
+        var vm = new CanvasViewModel(canvas);
+        var service = new PlaybackService();
+        service.Attach(vm);
+        service.Play();
+
+        // Act
+        service.Dispose();
+        service.Play();
+
+        // Assert
+        service.IsPlaying.Should().BeFalse();
+        vm.IsPlaying.Should().BeFalse();
+    }
 }

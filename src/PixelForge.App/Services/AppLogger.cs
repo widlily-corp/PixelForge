@@ -23,6 +23,14 @@ public static class AppLogger
     private static StreamWriter? _writer;
     private static string? _logFilePath;
     private static bool _isInitialized;
+    private static DebugLogTraceListener? _traceListener;
+    private static bool _uiDispatcherHooked;
+
+    /// <summary>
+    /// Optional flag to capture native crash dumps on unobserved task exceptions even when non-critical.
+    /// Defaults to false to avoid heavy .dmp generation on transient background task errors.
+    /// </summary>
+    public static bool CaptureDumpOnUnobservedTaskException { get; set; }
 
     public static string LogFilePath => _logFilePath ?? "debug.log";
 
@@ -68,12 +76,92 @@ public static class AppLogger
                 AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
                 TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
 
+                try
+                {
+                    Dispatcher.UIThread.UnhandledException += OnDispatcherUnhandledException;
+                    _uiDispatcherHooked = true;
+                }
+                catch (Exception ex)
+                {
+                    LogWarn("AppLogger", $"Could not hook Dispatcher.UIThread.UnhandledException during Initialize: {ex.Message}");
+                }
+
                 // Wire Trace listener for Avalonia internal diagnostics
-                Trace.Listeners.Add(new DebugLogTraceListener());
+                _traceListener = new DebugLogTraceListener();
+                Trace.Listeners.Add(_traceListener);
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"[AppLogger] Failed to initialize logger: {ex}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Hooks Avalonia UI thread unhandled exceptions if not already attached during Initialize.
+    /// </summary>
+    public static void AttachUiThreadExceptionHandler()
+    {
+        lock (_syncRoot)
+        {
+            if (_uiDispatcherHooked)
+            {
+                return;
+            }
+
+            Dispatcher.UIThread.UnhandledException += OnDispatcherUnhandledException;
+            _uiDispatcherHooked = true;
+        }
+    }
+
+    /// <summary>
+    /// Flushes and disposes the underlying log writer and detaches global exception hooks.
+    /// </summary>
+    public static void Shutdown()
+    {
+        lock (_syncRoot)
+        {
+            if (!_isInitialized)
+            {
+                return;
+            }
+
+            AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
+            TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
+
+            if (_uiDispatcherHooked)
+            {
+                try
+                {
+                    Dispatcher.UIThread.UnhandledException -= OnDispatcherUnhandledException;
+                }
+                catch
+                {
+                    // Ignore dispatcher teardown errors
+                }
+                _uiDispatcherHooked = false;
+            }
+
+            if (_traceListener != null)
+            {
+                Trace.Listeners.Remove(_traceListener);
+                _traceListener.Dispose();
+                _traceListener = null;
+            }
+
+            try
+            {
+                _writer?.Flush();
+                _writer?.Dispose();
+            }
+            catch
+            {
+                // Ignore writer disposal errors during shutdown
+            }
+            finally
+            {
+                _writer = null;
+                _isInitialized = false;
             }
         }
     }
@@ -95,16 +183,17 @@ public static class AppLogger
 
     private static void LogBanner()
     {
+        using var currentProcess = Process.GetCurrentProcess();
         string sep = new('=', 80);
         WriteLine(sep);
         WriteLine($" PixelForge Diagnostics Log Session Started: {DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}");
         WriteLine(sep);
-        WriteLine($"  Process ID:       {Process.GetCurrentProcess().Id}");
+        WriteLine($"  Process ID:       {currentProcess.Id}");
         WriteLine($"  App Base Dir:     {AppContext.BaseDirectory}");
         WriteLine($"  Log File:         {_logFilePath}");
         WriteLine($"  OS Version:       {Environment.OSVersion} ({RuntimeInformation.OSArchitecture})");
         WriteLine($"  .NET Runtime:     {RuntimeInformation.FrameworkDescription}");
-        WriteLine($"  Working Set:      {Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024)} MB");
+        WriteLine($"  Working Set:      {currentProcess.WorkingSet64 / (1024 * 1024)} MB");
         WriteLine(sep);
     }
 
@@ -176,19 +265,69 @@ public static class AppLogger
         }
     }
 
-    private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    private static void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        LogError("CrashHandler", "Unobserved Task Exception encountered!", e.Exception);
+        LogFatal("CrashHandler", "Unhandled UI Dispatcher Exception encountered!", e.Exception);
         try
         {
-            CrashReportService.Instance.CaptureCrash(e.Exception, "TaskScheduler.UnobservedTaskException", false);
+            CrashReportService.Instance.CaptureCrash(e.Exception, "Dispatcher.UIThread.UnhandledException", isTerminating: true);
         }
         catch
         {
             // Survive secondary faults
         }
-        e.SetObserved();
     }
+
+    private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        bool isCritical = ContainsCriticalException(e.Exception);
+        if (isCritical)
+        {
+            LogFatal("CrashHandler", "Critical Unobserved Task Exception encountered!", e.Exception);
+        }
+        else
+        {
+            LogError("CrashHandler", "Unobserved Task Exception encountered!", e.Exception);
+        }
+
+        if (isCritical || CaptureDumpOnUnobservedTaskException)
+        {
+            try
+            {
+                CrashReportService.Instance.CaptureCrash(e.Exception, "TaskScheduler.UnobservedTaskException", isTerminating: false);
+            }
+            catch
+            {
+                // Survive secondary faults
+            }
+        }
+
+        if (!isCritical)
+        {
+            e.SetObserved();
+        }
+    }
+
+    private static bool ContainsCriticalException(Exception? exception)
+    {
+        if (exception == null) return false;
+        if (exception is AggregateException agg)
+        {
+            foreach (var inner in agg.Flatten().InnerExceptions)
+            {
+                if (IsFatalRuntimeException(inner))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        return IsFatalRuntimeException(exception);
+    }
+
+    private static bool IsFatalRuntimeException(Exception ex) =>
+        ex is OutOfMemoryException or AccessViolationException or StackOverflowException;
 
     private class DebugLogTraceListener : TraceListener
     {

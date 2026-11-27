@@ -16,11 +16,21 @@ public class UpdateManifest
     [JsonPropertyName("releaseNotes")]
     public string ReleaseNotes { get; set; } = string.Empty;
 
+    [JsonPropertyName("notes")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Notes { get; set; }
+
     [JsonPropertyName("downloadUrl")]
     public string DownloadUrl { get; set; } = string.Empty;
 
     [JsonPropertyName("sha256")]
     public string Sha256 { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Resolves release notes from either "releaseNotes" or legacy "notes" manifest fields.
+    /// </summary>
+    public string GetEffectiveReleaseNotes() =>
+        !string.IsNullOrWhiteSpace(ReleaseNotes) ? ReleaseNotes : (Notes ?? string.Empty);
 }
 
 /// <summary>
@@ -34,6 +44,7 @@ public class UpdateCheckResult
     public string? LatestVersion { get; init; }
     public string? ReleaseNotes { get; init; }
     public string? DownloadUrl { get; init; }
+    public string? Sha256 { get; init; }
     public string? ErrorMessage { get; init; }
 }
 

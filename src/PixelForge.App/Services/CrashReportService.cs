@@ -14,6 +14,8 @@ public class CrashReportService : ICrashReportService
     private static readonly Lazy<CrashReportService> _instance = new(() => new CrashReportService());
     public static CrashReportService Instance => _instance.Value;
 
+    private static readonly JsonSerializerOptions s_jsonOptions = new() { WriteIndented = true };
+
     private readonly object _syncRoot = new();
     private readonly string _crashDirectory;
 
@@ -83,45 +85,42 @@ public class CrashReportService : ICrashReportService
 
     public CrashReportInfo? CaptureCrash(Exception? exception = null, string? context = null, bool isTerminating = false)
     {
-        lock (_syncRoot)
+        try
         {
-            try
+            DateTime now = DateTime.Now;
+            string timestampStr = now.ToString("yyyyMMdd_HHmmss");
+            string filePrefix = $"crash_{timestampStr}_{Guid.NewGuid():N}";
+            string dumpPath = Path.Combine(_crashDirectory, $"{filePrefix}.dmp");
+            string reportPath = Path.Combine(_crashDirectory, $"{filePrefix}.json");
+
+            // 1. Generate Native MiniDump outside _syncRoot (MiniDumpWriteDump suspends threads; locking here can deadlock)
+            bool dumpSucceeded = false;
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
-                DateTime now = DateTime.Now;
-                string timestampStr = now.ToString("yyyyMMdd_HHmmss");
-                string filePrefix = $"crash_{timestampStr}_{Guid.NewGuid():N}";
-                string dumpPath = Path.Combine(_crashDirectory, $"{filePrefix}.dmp");
-                string reportPath = Path.Combine(_crashDirectory, $"{filePrefix}.json");
-
-                // 1. Generate Native MiniDump if running on Windows
-                bool dumpSucceeded = false;
-                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-                {
-                    dumpSucceeded = WriteNativeMiniDump(dumpPath);
-                }
-
-                // 2. Generate Structured Diagnostic JSON Telemetry
-                var telemetry = BuildCrashTelemetry(now, exception, context, isTerminating, dumpSucceeded ? dumpPath : null);
-                string json = JsonSerializer.Serialize(telemetry, new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(reportPath, json);
-
-                AppLogger.LogFatal("CrashReport", $"Crash captured! Dump: {dumpPath}, Report: {reportPath}, Terminating={isTerminating}", exception);
-
-                // 3. Keep directory bounded
-                PruneOldReports(10);
-
-                return new CrashReportInfo(
-                    DumpFilePath: dumpSucceeded ? dumpPath : string.Empty,
-                    ReportFilePath: reportPath,
-                    Timestamp: now,
-                    ExceptionType: exception?.GetType().FullName ?? "NativeOrUnspecified",
-                    Message: exception?.Message ?? context ?? "No exception details available");
+                dumpSucceeded = WriteNativeMiniDump(dumpPath);
             }
-            catch (Exception ex)
-            {
-                AppLogger.LogFatal("CrashReport", "Fatal error during crash capture routine", ex);
-                return null;
-            }
+
+            // 2. Generate Structured Diagnostic JSON Telemetry
+            var telemetry = BuildCrashTelemetry(now, exception, context, isTerminating, dumpSucceeded ? dumpPath : null);
+            string json = JsonSerializer.Serialize(telemetry, s_jsonOptions);
+            File.WriteAllText(reportPath, json);
+
+            AppLogger.LogFatal("CrashReport", $"Crash captured! Dump: {dumpPath}, Report: {reportPath}, Terminating={isTerminating}", exception);
+
+            // 3. Keep directory bounded (synchronized inside PruneOldReports)
+            PruneOldReports(10);
+
+            return new CrashReportInfo(
+                DumpFilePath: dumpSucceeded ? dumpPath : string.Empty,
+                ReportFilePath: reportPath,
+                Timestamp: now,
+                ExceptionType: exception?.GetType().FullName ?? "NativeOrUnspecified",
+                Message: exception?.Message ?? context ?? "No exception details available");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogFatal("CrashReport", "Fatal error during crash capture routine", ex);
+            return null;
         }
     }
 
@@ -235,17 +234,18 @@ public class CrashReportService : ICrashReportService
 
                         list.Add(new CrashReportInfo(dumpPath, file, time, exType, msg));
                     }
-                    catch
+                    catch (Exception ex)
                     {
-                        // Ignore corrupt individual report files
+                        AppLogger.LogWarn("CrashReport", $"Failed to parse crash report '{file}': {ex.Message}");
                     }
                 }
 
                 list.Sort((a, b) => b.Timestamp.CompareTo(a.Timestamp));
                 return list;
             }
-            catch
+            catch (Exception ex)
             {
+                AppLogger.LogError("CrashReport", "Failed to enumerate crash reports", ex);
                 return Array.Empty<CrashReportInfo>();
             }
         }
@@ -253,38 +253,49 @@ public class CrashReportService : ICrashReportService
 
     public void PruneOldReports(int maxRetained = 10)
     {
-        try
+        lock (_syncRoot)
         {
-            if (!Directory.Exists(_crashDirectory))
+            try
             {
-                return;
-            }
-
-            var dirInfo = new DirectoryInfo(_crashDirectory);
-            var files = dirInfo.GetFiles("crash_*")
-                               .OrderByDescending(f => f.CreationTimeUtc)
-                               .ToList();
-
-            // Each report has up to 2 files (.dmp and .json)
-            int fileLimit = Math.Max(2, maxRetained * 2);
-            if (files.Count > fileLimit)
-            {
-                foreach (var oldFile in files.Skip(fileLimit))
+                if (!Directory.Exists(_crashDirectory))
                 {
-                    try
+                    return;
+                }
+
+                int retainedLimit = Math.Max(0, maxRetained);
+                var dirInfo = new DirectoryInfo(_crashDirectory);
+                var reportGroups = dirInfo.GetFiles("crash_*")
+                    .Where(f => string.Equals(f.Extension, ".json", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(f.Extension, ".dmp", StringComparison.OrdinalIgnoreCase))
+                    .GroupBy(f => Path.GetFileNameWithoutExtension(f.Name), StringComparer.OrdinalIgnoreCase)
+                    .OrderByDescending(g => g.Max(f => f.CreationTimeUtc))
+                    .ThenByDescending(g => g.Key, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                if (reportGroups.Count <= retainedLimit)
+                {
+                    return;
+                }
+
+                foreach (var oldGroup in reportGroups.Skip(retainedLimit))
+                {
+                    foreach (var oldFile in oldGroup)
                     {
-                        oldFile.Delete();
-                    }
-                    catch
-                    {
-                        // Ignore deletion lock
+                        try
+                        {
+                            oldFile.Delete();
+                        }
+                        catch (Exception ex)
+                        {
+                            AppLogger.LogWarn("CrashReport", $"Failed to delete old crash file '{oldFile.FullName}': {ex.Message}");
+                        }
                     }
                 }
             }
-        }
-        catch (Exception ex)
-        {
-            AppLogger.LogError("CrashReport", "Failed to prune old crash reports", ex);
+            catch (Exception ex)
+            {
+                AppLogger.LogError("CrashReport", "Failed to prune old crash reports", ex);
+            }
         }
     }
 

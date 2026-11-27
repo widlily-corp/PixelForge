@@ -23,6 +23,7 @@ internal static class Program
         finally
         {
             AppLogger.LogInfo("Lifecycle", "PixelForge application process terminating.");
+            AppLogger.Shutdown();
         }
     }
 

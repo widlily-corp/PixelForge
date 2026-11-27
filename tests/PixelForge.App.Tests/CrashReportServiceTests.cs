@@ -115,5 +115,59 @@ public class CrashReportServiceTests : IDisposable
         // Assert
         var remainingReports = service.GetCrashReports();
         remainingReports.Should().HaveCountLessOrEqualTo(2);
+        Directory.GetFiles(_testCrashDir, "*.dmp").Length.Should().BeLessOrEqualTo(2);
+    }
+
+    [Fact]
+    public void PruneOldReports_PrunesByDumpAndJsonPairs()
+    {
+        // Arrange
+        var service = new CrashReportService(_testCrashDir);
+        var baseTime = DateTime.UtcNow.AddMinutes(-10);
+
+        for (int i = 0; i < 4; i++)
+        {
+            string prefix = $"crash_20261127_00000{i}_{Guid.NewGuid():N}";
+            string jsonPath = Path.Combine(_testCrashDir, $"{prefix}.json");
+            string dmpPath = Path.Combine(_testCrashDir, $"{prefix}.dmp");
+
+            string json = JsonSerializer.Serialize(new
+            {
+                Timestamp = baseTime.AddSeconds(i).ToString("o"),
+                Exception = new { Type = "System.Exception", Message = $"E{i}" }
+            });
+            File.WriteAllText(jsonPath, json);
+            File.WriteAllBytes(dmpPath, [1, 2, 3]);
+
+            File.SetCreationTimeUtc(jsonPath, baseTime.AddSeconds(i));
+            File.SetCreationTimeUtc(dmpPath, baseTime.AddSeconds(i));
+        }
+
+        // Act
+        service.PruneOldReports(maxRetained: 2);
+
+        // Assert
+        var jsonFiles = Directory.GetFiles(_testCrashDir, "*.json");
+        var dmpFiles = Directory.GetFiles(_testCrashDir, "*.dmp");
+        jsonFiles.Should().HaveCount(2);
+        dmpFiles.Should().HaveCount(2);
+
+        var remainingStems = jsonFiles.Select(Path.GetFileNameWithoutExtension).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        dmpFiles.Select(Path.GetFileNameWithoutExtension).Should().BeEquivalentTo(remainingStems);
+    }
+
+    [Fact]
+    public void GetCrashReports_WithCorruptJsonFile_SkipsCorruptAndReturnsValidReports()
+    {
+        // Arrange
+        var service = new CrashReportService(_testCrashDir);
+        service.CaptureCrash(new InvalidOperationException("Valid crash"), "UnitTest");
+        File.WriteAllText(Path.Combine(_testCrashDir, "crash_corrupt.json"), "{ not-valid-json");
+
+        // Act
+        var reports = service.GetCrashReports();
+
+        // Assert
+        reports.Should().ContainSingle(r => r.Message == "Valid crash");
     }
 }
