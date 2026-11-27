@@ -9,8 +9,9 @@ namespace PixelForge.App.ViewModels;
 /// <summary>
 /// ViewModel managing primary/secondary active colors, current color palette, and palette presets.
 /// </summary>
-public partial class PaletteViewModel : ViewModelBase
+public partial class PaletteViewModel : ViewModelBase, IDisposable
 {
+    private bool _disposed;
     [ObservableProperty]
     private PixelColor _primaryColor = PixelColor.Black;
 
@@ -129,5 +130,17 @@ public partial class PaletteViewModel : ViewModelBase
         {
             Colors.Add(color);
         }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        StatusRequested = null;
+        GC.SuppressFinalize(this);
     }
 }

@@ -1,12 +1,13 @@
 using System;
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Shapes;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using Avalonia.Platform;
 using Avalonia.Threading;
+using PixelForge.App.Services;
+using PixelForge.App.ViewModels;
 using PixelForge.Core.Models;
 
 namespace PixelForge.App.Views;
@@ -17,6 +18,8 @@ public partial class LivePreviewControl : UserControl
     private PixelColor[]? _compositeBuffer;
     private int _scale = 1;
     private PixelCanvas? _currentCanvas;
+    private CanvasViewModel? _observedCanvasVm;
+    private MainViewModel? _observedMainVm;
     private readonly DispatcherTimer _refreshTimer;
     private bool _needsRefresh;
 
@@ -33,16 +36,56 @@ public partial class LivePreviewControl : UserControl
     {
         InitializeComponent();
 
-        Scale1xButton.Click += (_, _) => SetScale(1);
-        Scale2xButton.Click += (_, _) => SetScale(2);
-        Scale4xButton.Click += (_, _) => SetScale(4);
+        Scale1xButton.Click += OnScale1Click;
+        Scale2xButton.Click += OnScale2Click;
+        Scale4xButton.Click += OnScale4Click;
 
         _refreshTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromMilliseconds(33) // ~30 fps live preview refresh
         };
         _refreshTimer.Tick += OnRefreshTimerTick;
+    }
+
+    private void OnScale1Click(object? sender, RoutedEventArgs e) => SetScale(1);
+    private void OnScale2Click(object? sender, RoutedEventArgs e) => SetScale(2);
+    private void OnScale4Click(object? sender, RoutedEventArgs e) => SetScale(4);
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        ActualThemeVariantChanged += OnActualThemeVariantChanged;
+
+        HookTypedDataContext();
+        AttachCanvas(CanvasSource ?? ResolveCanvasFromDataContext());
+        UpdateCheckerboardPattern();
+        ApplyScaleButtonStyles();
+
+        if (_currentCanvas != null)
+        {
+            ReinitializeBitmap(_currentCanvas.Width, _currentCanvas.Height);
+            _needsRefresh = true;
+            RenderPreview();
+        }
+
         _refreshTimer.Start();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _refreshTimer.Stop();
+        ActualThemeVariantChanged -= OnActualThemeVariantChanged;
+        UnhookTypedDataContext();
+        DetachCanvas();
+        PreviewRenderHelper.DisposeBitmap(ref _previewBitmap, PreviewImage);
+        _compositeBuffer = null;
+    }
+
+    private void OnActualThemeVariantChanged(object? sender, EventArgs e)
+    {
+        UpdateCheckerboardPattern();
+        ApplyScaleButtonStyles();
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -51,23 +94,98 @@ public partial class LivePreviewControl : UserControl
 
         if (change.Property == CanvasSourceProperty)
         {
-            AttachCanvas(change.GetNewValue<PixelCanvas?>());
+            AttachCanvas(change.GetNewValue<PixelCanvas?>() ?? ResolveCanvasFromDataContext());
         }
     }
 
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
+        HookTypedDataContext();
 
-        if (CanvasSource == null && DataContext != null)
+        if (CanvasSource == null)
         {
-            // Try to resolve Canvas from DataContext if possible
-            var prop = DataContext.GetType().GetProperty("Canvas");
-            if (prop != null && prop.GetValue(DataContext) is PixelCanvas canvas)
+            AttachCanvas(ResolveCanvasFromDataContext());
+        }
+    }
+
+    private void HookTypedDataContext()
+    {
+        UnhookTypedDataContext();
+
+        switch (DataContext)
+        {
+            case CanvasViewModel cvm:
+                _observedCanvasVm = cvm;
+                _observedCanvasVm.PropertyChanged += OnCanvasVmPropertyChanged;
+                break;
+            case MainViewModel mvm:
+                _observedMainVm = mvm;
+                _observedMainVm.PropertyChanged += OnMainVmPropertyChanged;
+                if (mvm.CanvasViewModel != null)
+                {
+                    _observedCanvasVm = mvm.CanvasViewModel;
+                    _observedCanvasVm.PropertyChanged += OnCanvasVmPropertyChanged;
+                }
+                break;
+        }
+    }
+
+    private void UnhookTypedDataContext()
+    {
+        if (_observedCanvasVm != null)
+        {
+            _observedCanvasVm.PropertyChanged -= OnCanvasVmPropertyChanged;
+            _observedCanvasVm = null;
+        }
+
+        if (_observedMainVm != null)
+        {
+            _observedMainVm.PropertyChanged -= OnMainVmPropertyChanged;
+            _observedMainVm = null;
+        }
+    }
+
+    private void OnMainVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.CanvasViewModel) && _observedMainVm != null)
+        {
+            if (_observedCanvasVm != null)
             {
-                AttachCanvas(canvas);
+                _observedCanvasVm.PropertyChanged -= OnCanvasVmPropertyChanged;
+            }
+
+            _observedCanvasVm = _observedMainVm.CanvasViewModel;
+            if (_observedCanvasVm != null)
+            {
+                _observedCanvasVm.PropertyChanged += OnCanvasVmPropertyChanged;
+            }
+
+            if (CanvasSource == null)
+            {
+                AttachCanvas(ResolveCanvasFromDataContext());
             }
         }
+    }
+
+    private void OnCanvasVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(CanvasViewModel.Canvas) && CanvasSource == null)
+        {
+            AttachCanvas(_observedCanvasVm?.Canvas);
+        }
+    }
+
+    private PixelCanvas? ResolveCanvasFromDataContext()
+    {
+        return DataContext switch
+        {
+            PixelCanvas canvas => canvas,
+            CanvasViewModel cvm => cvm.Canvas,
+            MainViewModel mvm => mvm.CanvasViewModel?.Canvas,
+            TimelineViewModel tvm => tvm.Canvas,
+            _ => null
+        };
     }
 
     public void AttachCanvas(PixelCanvas? canvas)
@@ -77,12 +195,7 @@ public partial class LivePreviewControl : UserControl
             return;
         }
 
-        if (_currentCanvas != null)
-        {
-            _currentCanvas.PropertyChanged -= OnCanvasPropertyChanged;
-            _currentCanvas.PixelsChanged -= RequestRefresh;
-        }
-
+        DetachCanvas();
         _currentCanvas = canvas;
 
         if (_currentCanvas != null)
@@ -92,9 +205,24 @@ public partial class LivePreviewControl : UserControl
             ReinitializeBitmap(_currentCanvas.Width, _currentCanvas.Height);
             RequestRefresh();
         }
+        else
+        {
+            PreviewRenderHelper.DisposeBitmap(ref _previewBitmap, PreviewImage);
+            _compositeBuffer = null;
+        }
     }
 
-    private void OnCanvasPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    private void DetachCanvas()
+    {
+        if (_currentCanvas != null)
+        {
+            _currentCanvas.PropertyChanged -= OnCanvasPropertyChanged;
+            _currentCanvas.PixelsChanged -= RequestRefresh;
+            _currentCanvas = null;
+        }
+    }
+
+    private void OnCanvasPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         RequestRefresh();
     }
@@ -106,13 +234,12 @@ public partial class LivePreviewControl : UserControl
 
     private void OnRefreshTimerTick(object? sender, EventArgs e)
     {
-        // Also check if DataContext provides a canvas if not yet attached
-        if (_currentCanvas == null && DataContext != null)
+        if (_currentCanvas == null)
         {
-            var prop = DataContext.GetType().GetProperty("Canvas");
-            if (prop != null && prop.GetValue(DataContext) is PixelCanvas canvas)
+            var resolved = CanvasSource ?? ResolveCanvasFromDataContext();
+            if (resolved != null)
             {
-                AttachCanvas(canvas);
+                AttachCanvas(resolved);
             }
         }
 
@@ -127,55 +254,42 @@ public partial class LivePreviewControl : UserControl
     {
         DimensionBadge.Text = $"{width} × {height}";
 
-        if (_previewBitmap == null || _previewBitmap.PixelSize.Width != width || _previewBitmap.PixelSize.Height != height)
+        if (PreviewRenderHelper.EnsureBitmap(ref _previewBitmap, width, height, PreviewImage))
         {
-            _previewBitmap = new WriteableBitmap(
-                new PixelSize(width, height),
-                new Vector(96, 96),
-                PixelFormat.Bgra8888,
-                AlphaFormat.Premul);
-
-            PreviewImage.Source = _previewBitmap;
-            _compositeBuffer = new PixelColor[width * height];
+            int needed = width * height;
+            if (_compositeBuffer == null || _compositeBuffer.Length != needed)
+            {
+                _compositeBuffer = new PixelColor[needed];
+            }
         }
 
-        DrawCheckerboardPattern(width, height);
+        UpdateCheckerboardPattern();
         UpdateDisplaySize();
-    }
-
-    private IBrush GetBrush(string resourceKey, IBrush fallback)
-    {
-        if (this.TryFindResource(resourceKey, out var res) && res is IBrush b)
-        {
-            return b;
-        }
-
-        if (Application.Current != null && Application.Current.TryFindResource(resourceKey, out var appRes) && appRes is IBrush ab)
-        {
-            return ab;
-        }
-
-        return fallback;
     }
 
     private void SetScale(int scale)
     {
         _scale = scale;
-
-        var accent = GetBrush("AccentPrimaryBrush", Brushes.DodgerBlue);
-        var panel = GetBrush("SurfacePanelBrush", new SolidColorBrush(Color.Parse("#202330")));
-        var textSec = GetBrush("TextSecondaryBrush", Brushes.LightGray);
-
-        Scale1xButton.Background = scale == 1 ? accent : panel;
-        Scale1xButton.Foreground = scale == 1 ? Brushes.Black : textSec;
-
-        Scale2xButton.Background = scale == 2 ? accent : panel;
-        Scale2xButton.Foreground = scale == 2 ? Brushes.Black : textSec;
-
-        Scale4xButton.Background = scale == 4 ? accent : panel;
-        Scale4xButton.Foreground = scale == 4 ? Brushes.Black : textSec;
-
+        ApplyScaleButtonStyles();
         UpdateDisplaySize();
+        UpdateCheckerboardPattern();
+    }
+
+    private void ApplyScaleButtonStyles()
+    {
+        var accent = PreviewRenderHelper.ResolveBrush(this, "AccentPrimaryBrush", Brushes.DodgerBlue);
+        var panel = PreviewRenderHelper.ResolveBrush(this, "SurfacePanelBrush", new SolidColorBrush(Color.Parse("#202330")));
+        var textOnAccent = PreviewRenderHelper.ResolveBrush(this, "TextOnAccentBrush", Brushes.Black);
+        var textSec = PreviewRenderHelper.ResolveBrush(this, "TextSecondaryBrush", Brushes.LightGray);
+
+        Scale1xButton.Background = _scale == 1 ? accent : panel;
+        Scale1xButton.Foreground = _scale == 1 ? textOnAccent : textSec;
+
+        Scale2xButton.Background = _scale == 2 ? accent : panel;
+        Scale2xButton.Foreground = _scale == 2 ? textOnAccent : textSec;
+
+        Scale4xButton.Background = _scale == 4 ? accent : panel;
+        Scale4xButton.Foreground = _scale == 4 ? textOnAccent : textSec;
     }
 
     private void UpdateDisplaySize()
@@ -195,38 +309,15 @@ public partial class LivePreviewControl : UserControl
         PreviewImage.Height = displayHeight;
     }
 
-    private void DrawCheckerboardPattern(int width, int height)
+    private void UpdateCheckerboardPattern()
     {
-        CheckerCanvas.Children.Clear();
-        int cellSize = 6;
-        int cols = (int)Math.Ceiling((double)width * _scale / cellSize);
-        int rows = (int)Math.Ceiling((double)height * _scale / cellSize);
-
-        IBrush lightBrush = this.TryFindResource("CheckerLightBrush", out var lb) && lb is IBrush b1
-            ? b1 : new SolidColorBrush(Color.Parse("#2A2E40"));
-        IBrush darkBrush = this.TryFindResource("CheckerDarkBrush", out var db) && db is IBrush b2
-            ? b2 : new SolidColorBrush(Color.Parse("#1F2332"));
-
-        for (int r = 0; r < rows; r++)
-        {
-            for (int c = 0; c < cols; c++)
-            {
-                var rect = new Rectangle
-                {
-                    Width = cellSize,
-                    Height = cellSize,
-                    Fill = (r + c) % 2 == 0 ? lightBrush : darkBrush
-                };
-                Canvas.SetLeft(rect, c * cellSize);
-                Canvas.SetTop(rect, r * cellSize);
-                CheckerCanvas.Children.Add(rect);
-            }
-        }
+        double cellSize = Math.Max(4.0, 6.0 * Math.Min(_scale, 2));
+        CheckerBackground.Background = PreviewRenderHelper.CreateCheckerboardBrush(this, cellSize);
     }
 
-    private unsafe void RenderPreview()
+    private void RenderPreview()
     {
-        if (_currentCanvas == null || _previewBitmap == null || _compositeBuffer == null)
+        if (_currentCanvas == null)
         {
             return;
         }
@@ -234,30 +325,11 @@ public partial class LivePreviewControl : UserControl
         int width = _currentCanvas.Width;
         int height = _currentCanvas.Height;
 
-        if (_previewBitmap.PixelSize.Width != width || _previewBitmap.PixelSize.Height != height)
+        if (_previewBitmap == null || _previewBitmap.PixelSize.Width != width || _previewBitmap.PixelSize.Height != height)
         {
             ReinitializeBitmap(width, height);
         }
 
-        _compositeBuffer = _currentCanvas.GetCompositePixels(_compositeBuffer);
-
-        using (var locked = _previewBitmap.Lock())
-        {
-            byte* dst = (byte*)locked.Address.ToPointer();
-            int total = width * height;
-
-            for (int i = 0; i < total; i++)
-            {
-                var c = _compositeBuffer[i];
-                float aNorm = c.A / 255.0f;
-                // Premultiplied BGRA
-                dst[i * 4 + 0] = (byte)(c.B * aNorm); // B
-                dst[i * 4 + 1] = (byte)(c.G * aNorm); // G
-                dst[i * 4 + 2] = (byte)(c.R * aNorm); // R
-                dst[i * 4 + 3] = c.A;                 // A
-            }
-        }
-
-        PreviewImage.InvalidateVisual();
+        PreviewRenderHelper.RenderComposite(_currentCanvas, null, ref _previewBitmap, ref _compositeBuffer, PreviewImage);
     }
 }

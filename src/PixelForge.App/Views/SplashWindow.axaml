@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:core="clr-namespace:PixelForge.Core;assembly=PixelForge.Core"
         xmlns:loc="clr-namespace:PixelForge.Core.Localization;assembly=PixelForge.Core"
         mc:Ignorable="d"
         x:Class="PixelForge.App.Views.SplashWindow"
@@ -87,10 +88,10 @@
                             CornerRadius="6"
                             Padding="10,3"
                             HorizontalAlignment="Right">
-                        <TextBlock Name="VersionBadgeText" Text="v0.1.8"
+                        <TextBlock Name="VersionBadgeText" Text="{x:Static core:AppVersionInfo.FullVersionString}"
                                    FontSize="11"
                                    FontWeight="Bold"
-                                   Foreground="#00D2FF" />
+                                   Foreground="{DynamicResource AccentPrimaryBrush}" />
                     </Border>
                     <TextBlock Name="SystemTagText"
                                Text="x64 • .NET 8 • Skia 2.88"
@@ -111,7 +112,7 @@
                     <!-- Module 1: RAM Matrix -->
                     <Border Grid.Column="0" Padding="4,2">
                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                            <TextBlock Name="DotRam" Text="●" Foreground="#4B5563" FontSize="9" VerticalAlignment="Center" />
+                            <TextBlock Name="DotRam" Text="●" Foreground="{DynamicResource BorderStrongBrush}" FontSize="9" VerticalAlignment="Center" />
                             <TextBlock Name="TelemetryRamText" Text="RAM Pool 1024 MB" FontSize="10" FontWeight="SemiBold" Foreground="#CBD5E1" VerticalAlignment="Center" />
                         </StackPanel>
                     </Border>
@@ -119,7 +120,7 @@
                     <!-- Module 2: Pre-JIT Engine -->
                     <Border Grid.Column="1" Padding="4,2">
                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                            <TextBlock Name="DotJit" Text="●" Foreground="#4B5563" FontSize="9" VerticalAlignment="Center" />
+                            <TextBlock Name="DotJit" Text="●" Foreground="{DynamicResource BorderStrongBrush}" FontSize="9" VerticalAlignment="Center" />
                             <TextBlock Name="TelemetryJitText" Text="Pre-JIT Engine" FontSize="10" FontWeight="SemiBold" Foreground="#CBD5E1" VerticalAlignment="Center" />
                         </StackPanel>
                     </Border>
@@ -127,7 +128,7 @@
                     <!-- Module 3: Skia GPU Pipeline -->
                     <Border Grid.Column="2" Padding="4,2">
                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                            <TextBlock Name="DotSkia" Text="●" Foreground="#4B5563" FontSize="9" VerticalAlignment="Center" />
+                            <TextBlock Name="DotSkia" Text="●" Foreground="{DynamicResource BorderStrongBrush}" FontSize="9" VerticalAlignment="Center" />
                             <TextBlock Name="TelemetrySkiaText" Text="SkiaSharp 60+ FPS" FontSize="10" FontWeight="SemiBold" Foreground="#CBD5E1" VerticalAlignment="Center" />
                         </StackPanel>
                     </Border>
@@ -135,7 +136,7 @@
                     <!-- Module 4: Sparse Delta Undo Kernel -->
                     <Border Grid.Column="3" Padding="4,2">
                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                            <TextBlock Name="DotUndo" Text="●" Foreground="#4B5563" FontSize="9" VerticalAlignment="Center" />
+                            <TextBlock Name="DotUndo" Text="●" Foreground="{DynamicResource BorderStrongBrush}" FontSize="9" VerticalAlignment="Center" />
                             <TextBlock Name="TelemetryUndoText" Text="Zero-Alloc Delta" FontSize="10" FontWeight="SemiBold" Foreground="#CBD5E1" VerticalAlignment="Center" />
                         </StackPanel>
                     </Border>
@@ -188,12 +189,12 @@
                     <Grid ColumnDefinitions="*,Auto" Margin="0,4,0,0">
                         <TextBlock Text="PixelForge Studio • widlily-corp"
                                    FontSize="9"
-                                   Foreground="#4B5563"
+                                   Foreground="{DynamicResource TextMutedBrush}"
                                    VerticalAlignment="Center" />
                         <TextBlock Grid.Column="1"
                                    Text="High-Performance .NET 8 / Avalonia 11 Engine"
                                    FontSize="9"
-                                   Foreground="#4B5563"
+                                   Foreground="{DynamicResource TextMutedBrush}"
                                    VerticalAlignment="Center" />
                     </Grid>
                 </StackPanel>

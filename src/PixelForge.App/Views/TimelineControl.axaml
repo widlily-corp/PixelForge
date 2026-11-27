@@ -3,6 +3,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="using:PixelForge.App.ViewModels"
+             xmlns:views="using:PixelForge.App.Views"
              xmlns:models="using:PixelForge.Core.Models"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="180"
              x:Class="PixelForge.App.Views.TimelineControl"
@@ -73,132 +74,172 @@
         <Border Grid.Row="0" Background="{DynamicResource SurfaceCardBrush}" 
                 BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1"
                 Padding="6,4">
-            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto">
-                <!-- Playback Group -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                    <Button Classes="transport-btn" Command="{Binding FirstFrameCommand}" ToolTip.Tip="{Binding Loc[Timeline_First], FallbackValue='First Frame (Home)'}">
-                        <PathIcon Data="{DynamicResource IconFirstFrame}" Width="12" Height="12" Foreground="{DynamicResource TextPrimaryBrush}" />
-                    </Button>
-                    <Button Classes="transport-btn" Command="{Binding StepBackwardCommand}" ToolTip.Tip="{Binding Loc[Timeline_StepBack], FallbackValue='Step Backward (,)'}">
-                        <PathIcon Data="{DynamicResource IconStepBackward}" Width="12" Height="12" Foreground="{DynamicResource TextPrimaryBrush}" />
-                    </Button>
-                    <ToggleButton Classes="transport-toggle-btn" IsChecked="{Binding IsPlaying, Mode=OneWay}" 
-                                  Command="{Binding TogglePlayCommand}" ToolTip.Tip="{Binding Loc[Timeline_Play], FallbackValue='Play / Pause (Space)'}">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <PathIcon Data="{DynamicResource IconPlay}" Width="11" Height="11" 
-                                      IsVisible="{Binding !IsPlaying}" Foreground="{DynamicResource TextPrimaryBrush}" />
-                            <PathIcon Data="{DynamicResource IconPause}" Width="11" Height="11" 
-                                      IsVisible="{Binding IsPlaying}" Foreground="{DynamicResource AccentPrimaryBrush}" />
-                        </StackPanel>
-                    </ToggleButton>
-                    <Button Classes="transport-btn" Command="{Binding StepForwardCommand}" ToolTip.Tip="{Binding Loc[Timeline_StepForward], FallbackValue='Step Forward (.)'}">
-                        <PathIcon Data="{DynamicResource IconStepForward}" Width="12" Height="12" Foreground="{DynamicResource TextPrimaryBrush}" />
-                    </Button>
-                    <Button Classes="transport-btn" Command="{Binding LastFrameCommand}" ToolTip.Tip="{Binding Loc[Timeline_Last], FallbackValue='Last Frame (End)'}">
-                        <PathIcon Data="{DynamicResource IconLastFrame}" Width="12" Height="12" Foreground="{DynamicResource TextPrimaryBrush}" />
-                    </Button>
-                    <ToggleButton Classes="transport-toggle-btn" IsChecked="{Binding IsLooping}" ToolTip.Tip="{Binding Loc[Timeline_Loop], FallbackValue='Loop Animation'}">
-                        <PathIcon Data="{DynamicResource IconLoop}" Width="12" Height="12" />
-                    </ToggleButton>
-                </StackPanel>
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" MinWidth="620">
+                    <!-- Playback Group -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <Button Classes="transport-btn" Command="{Binding FirstFrameCommand}"
+                                ToolTip.Tip="{Binding Loc[Timeline_First]}"
+                                AutomationProperties.Name="{Binding Loc[Timeline_First]}">
+                            <PathIcon Data="{DynamicResource IconFirstFrame}" Width="12" Height="12" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </Button>
+                        <Button Classes="transport-btn" Command="{Binding StepBackwardCommand}"
+                                ToolTip.Tip="{Binding StepBackTooltip}"
+                                AutomationProperties.Name="{Binding StepBackTooltip}">
+                            <PathIcon Data="{DynamicResource IconStepBackward}" Width="12" Height="12" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </Button>
+                        <ToggleButton Classes="transport-toggle-btn" IsChecked="{Binding IsPlaying, Mode=OneWay}" 
+                                      Command="{Binding TogglePlayCommand}"
+                                      ToolTip.Tip="{Binding Loc[Timeline_Play]}"
+                                      AutomationProperties.Name="{Binding Loc[Timeline_Play]}">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <PathIcon Data="{DynamicResource IconPlay}" Width="11" Height="11" 
+                                          IsVisible="{Binding !IsPlaying}" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                <PathIcon Data="{DynamicResource IconPause}" Width="11" Height="11" 
+                                          IsVisible="{Binding IsPlaying}" Foreground="{DynamicResource AccentPrimaryBrush}" />
+                            </StackPanel>
+                        </ToggleButton>
+                        <Button Classes="transport-btn" Command="{Binding StepForwardCommand}"
+                                ToolTip.Tip="{Binding StepForwardTooltip}"
+                                AutomationProperties.Name="{Binding StepForwardTooltip}">
+                            <PathIcon Data="{DynamicResource IconStepForward}" Width="12" Height="12" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </Button>
+                        <Button Classes="transport-btn" Command="{Binding LastFrameCommand}"
+                                ToolTip.Tip="{Binding Loc[Timeline_Last]}"
+                                AutomationProperties.Name="{Binding Loc[Timeline_Last]}">
+                            <PathIcon Data="{DynamicResource IconLastFrame}" Width="12" Height="12" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </Button>
+                        <ToggleButton Classes="transport-toggle-btn" IsChecked="{Binding IsLooping}"
+                                      ToolTip.Tip="{Binding Loc[Timeline_Loop]}"
+                                      AutomationProperties.Name="{Binding Loc[Timeline_Loop]}">
+                            <PathIcon Data="{DynamicResource IconLoop}" Width="12" Height="12" />
+                        </ToggleButton>
+                    </StackPanel>
 
-                <Rectangle Grid.Column="1" Width="1" Height="18" Fill="{DynamicResource BorderSubtleBrush}" Margin="8,0" VerticalAlignment="Center" />
+                    <Rectangle Grid.Column="1" Width="1" Height="18" Fill="{DynamicResource BorderSubtleBrush}" Margin="8,0" VerticalAlignment="Center" />
 
-                <!-- Frame Info & Duration Stepper -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <Border Background="{DynamicResource SurfacePanelBrush}" CornerRadius="4" Padding="6,2" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1">
-                        <TextBlock Text="{Binding FrameDisplayNumber}" FontSize="11" FontWeight="SemiBold" 
-                                   Foreground="{DynamicResource AccentPrimaryBrush}" VerticalAlignment="Center" />
-                    </Border>
-                    <TextBlock Text="{Binding Loc[Timeline_Duration], FallbackValue='Duration:'}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                    <NumericUpDown Value="{Binding CurrentFrameDurationMs}" Minimum="10" Maximum="5000" Increment="10" 
-                                   FormatString="{}{0} ms" Width="115" Height="26" FontSize="11" VerticalAlignment="Center" />
-                </StackPanel>
+                    <!-- Frame Info & Duration Stepper -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Border Background="{DynamicResource SurfacePanelBrush}" CornerRadius="4" Padding="6,2" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1">
+                            <TextBlock Text="{Binding FrameDisplayNumber}" FontSize="11" FontWeight="SemiBold" 
+                                       Foreground="{DynamicResource AccentPrimaryBrush}" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock Text="{Binding Loc[Timeline_Duration]}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                        <NumericUpDown Value="{Binding CurrentFrameDurationMs}" Minimum="10" Maximum="5000" Increment="10" 
+                                       FormatString="{}{0} ms" Width="115" Height="26" FontSize="11" VerticalAlignment="Center"
+                                       AutomationProperties.Name="{Binding Loc[Timeline_Duration]}" />
+                    </StackPanel>
 
-                <Rectangle Grid.Column="3" Width="1" Height="18" Fill="{DynamicResource BorderSubtleBrush}" Margin="8,0" VerticalAlignment="Center" />
+                    <Rectangle Grid.Column="3" Width="1" Height="18" Fill="{DynamicResource BorderSubtleBrush}" Margin="8,0" VerticalAlignment="Center" />
 
-                <!-- Frame Operations & Onion Skin -->
-                <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                    <Button Classes="transport-btn" Command="{Binding AddFrameCommand}" ToolTip.Tip="Add Frame (F6 / Alt+N)" Width="74">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <TextBlock Text="+" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource AccentPrimaryBrush}" />
-                            <TextBlock Text="Frame" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" />
-                        </StackPanel>
-                    </Button>
-                    <Button Classes="transport-btn" Command="{Binding DuplicateFrameCommand}" ToolTip.Tip="Duplicate Frame (F5)" Width="70">
-                        <TextBlock Text="Clone" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" />
-                    </Button>
-                    <Button Classes="transport-btn" Command="{Binding DeleteFrameCommand}" ToolTip.Tip="Delete Frame (Del)" Width="32">
-                        <TextBlock Text="✕" FontSize="11" Foreground="#FF4D4D" />
-                    </Button>
+                    <!-- Frame Operations & Onion Skin -->
+                    <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <Button Classes="transport-btn" Command="{Binding AddFrameCommand}"
+                                ToolTip.Tip="{Binding Loc[Timeline_AddFrame]}"
+                                AutomationProperties.Name="{Binding Loc[Timeline_AddFrame]}"
+                                Width="30">
+                            <PathIcon Data="{DynamicResource IconAddFrame}" Width="12" Height="12" Foreground="{DynamicResource AccentPrimaryBrush}" />
+                        </Button>
+                        <Button Classes="transport-btn" Command="{Binding DuplicateFrameCommand}"
+                                ToolTip.Tip="{Binding Loc[Timeline_DuplicateFrame]}"
+                                AutomationProperties.Name="{Binding Loc[Timeline_DuplicateFrame]}"
+                                Width="30">
+                            <PathIcon Data="{DynamicResource IconDuplicateFrame}" Width="12" Height="12" Foreground="{DynamicResource TextPrimaryBrush}" />
+                        </Button>
+                        <Button Classes="transport-btn" Command="{Binding DeleteFrameCommand}"
+                                ToolTip.Tip="{Binding Loc[Timeline_DeleteFrame]}"
+                                AutomationProperties.Name="{Binding Loc[Timeline_DeleteFrame]}"
+                                Width="30">
+                            <PathIcon Data="{DynamicResource IconDeleteFrame}" Width="12" Height="12" Foreground="{DynamicResource DangerAccentBrush}" />
+                        </Button>
 
-                    <ToggleButton Classes="transport-toggle-btn" IsChecked="{Binding IsOnionSkinEnabled}" ToolTip.Tip="Onion Skinning (O)">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <PathIcon Data="{DynamicResource IconOnionSkin}" Width="12" Height="12" />
-                            <TextBlock Text="Onion" FontSize="11" />
-                        </StackPanel>
-                    </ToggleButton>
-                </StackPanel>
+                        <ToggleButton Classes="transport-toggle-btn" IsChecked="{Binding IsOnionSkinEnabled}"
+                                      ToolTip.Tip="{Binding Loc[Timeline_OnionSkin]}"
+                                      AutomationProperties.Name="{Binding Loc[Timeline_OnionSkin]}">
+                            <PathIcon Data="{DynamicResource IconOnionSkin}" Width="13" Height="13" />
+                        </ToggleButton>
+                    </StackPanel>
 
-                <!-- Right Action Buttons: Mini-Preview & Collapse -->
-                <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                    <Button Classes="transport-btn" Command="{Binding OpenPreviewWindowCommand}" ToolTip.Tip="Open Floating Mini-Preview Window" Width="72">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <PathIcon Data="{DynamicResource IconZoomIn}" Width="11" Height="11" Foreground="{DynamicResource AccentPrimaryBrush}" />
-                            <TextBlock Text="Preview" FontSize="11" Foreground="{DynamicResource TextPrimaryBrush}" />
-                        </StackPanel>
-                    </Button>
-                    <Button Classes="transport-btn" Command="{Binding ToggleCollapseCommand}" ToolTip.Tip="{Binding Loc[Timeline_Collapse], FallbackValue='Collapse/Expand Timeline (Tab)'}" Width="28">
-                        <Panel>
-                            <PathIcon Data="{DynamicResource IconChevronDown}" Width="12" Height="12"
-                                      IsVisible="{Binding !IsCollapsed}" Foreground="{DynamicResource TextSecondaryBrush}" />
-                            <PathIcon Data="{DynamicResource IconChevronUp}" Width="12" Height="12"
-                                      IsVisible="{Binding IsCollapsed}" Foreground="{DynamicResource AccentPrimaryBrush}" />
-                        </Panel>
-                    </Button>
-                </StackPanel>
-            </Grid>
+                    <!-- Right Action Buttons: Mini-Preview & Collapse -->
+                    <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="8,0,0,0">
+                        <Button Classes="transport-btn" Command="{Binding OpenPreviewWindowCommand}"
+                                ToolTip.Tip="{Binding Loc[Timeline_MiniPreview]}"
+                                AutomationProperties.Name="{Binding Loc[Timeline_MiniPreview]}"
+                                Width="30">
+                            <PathIcon Data="{DynamicResource IconMiniPreview}" Width="13" Height="13" Foreground="{DynamicResource AccentPrimaryBrush}" />
+                        </Button>
+                        <Button Classes="transport-btn" Command="{Binding ToggleCollapseCommand}"
+                                ToolTip.Tip="{Binding Loc[Timeline_Collapse]}"
+                                AutomationProperties.Name="{Binding Loc[Timeline_Collapse]}"
+                                Width="28">
+                            <Panel>
+                                <PathIcon Data="{DynamicResource IconChevronDown}" Width="12" Height="12"
+                                          IsVisible="{Binding !IsCollapsed}" Foreground="{DynamicResource TextSecondaryBrush}" />
+                                <PathIcon Data="{DynamicResource IconChevronUp}" Width="12" Height="12"
+                                          IsVisible="{Binding IsCollapsed}" Foreground="{DynamicResource AccentPrimaryBrush}" />
+                            </Panel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </ScrollViewer>
         </Border>
 
         <!-- 2. Horizontal Scrollable Frames Matrix -->
-        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
-                      IsVisible="{Binding !IsCollapsed}" Padding="8,6">
-            <ItemsControl ItemsSource="{Binding Frames}" x:Name="FramesItemsControl">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <StackPanel Orientation="Horizontal" Spacing="6" />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="models:AnimationFrame">
-                        <Border Classes="frame-card" Width="68" Height="96" Margin="0"
-                                PointerPressed="OnFrameCardPointerPressed"
-                                Tag="{Binding}">
-                            <Grid RowDefinitions="Auto,*,Auto" Margin="4">
-                                <!-- Top Frame Header -->
-                                <Border Grid.Row="0" Background="{DynamicResource SurfacePanelBrush}" CornerRadius="3" Padding="4,2">
-                                    <TextBlock Text="{Binding DurationMs, StringFormat='{}{0}ms'}" FontSize="9" 
-                                               Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
-                                </Border>
+        <Panel Grid.Row="1" IsVisible="{Binding !IsCollapsed}">
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                          IsVisible="{Binding !IsEmpty}" Padding="8,6">
+                <ItemsControl ItemsSource="{Binding Frames}" x:Name="FramesItemsControl">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" Spacing="6" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="models:AnimationFrame">
+                            <Border Classes="frame-card" Width="68" Height="96" Margin="0"
+                                    PointerPressed="OnFrameCardPointerPressed"
+                                    Tag="{Binding}">
+                                <Grid RowDefinitions="Auto,*,Auto" Margin="4">
+                                    <!-- Top Frame Header -->
+                                    <Border Grid.Row="0" Background="{DynamicResource SurfacePanelBrush}" CornerRadius="3" Padding="4,2">
+                                        <TextBlock Text="{Binding DurationMs, StringFormat='{}{0}ms'}" FontSize="9" 
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
+                                    </Border>
 
-                                <!-- Central Cel Thumbnail Area -->
-                                <Border Grid.Row="1" Background="#18181A" CornerRadius="4" Margin="0,4"
-                                        BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1">
-                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="2">
-                                        <TextBlock Text="FRAME" FontSize="8" Foreground="#555566" HorizontalAlignment="Center" />
-                                        <Ellipse Width="10" Height="10" Fill="{DynamicResource AccentPrimaryBrush}" Opacity="0.8" HorizontalAlignment="Center" />
-                                    </StackPanel>
-                                </Border>
+                                    <!-- Central Cel Thumbnail Area -->
+                                    <Border Grid.Row="1" Name="ThumbnailHost" Background="{DynamicResource TimelineCellBgBrush}" CornerRadius="4" Margin="0,4"
+                                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" ClipToBounds="True">
+                                        <Image Name="FrameThumbnailImage"
+                                               Stretch="Uniform"
+                                               RenderOptions.BitmapInterpolationMode="None"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                    </Border>
 
-                                <!-- Bottom Frame Index -->
-                                <TextBlock Grid.Row="2" FontSize="10" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center"
-                                           Text="{Binding FrameNumber, StringFormat='{}Frame {0}'}" />
-                            </Grid>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
+                                    <!-- Bottom Frame Index -->
+                                    <TextBlock Grid.Row="2" FontSize="10" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimaryBrush}" HorizontalAlignment="Center">
+                                        <TextBlock.Text>
+                                            <MultiBinding Converter="{x:Static views:TimelineControl.FrameLabelConverter}">
+                                                <Binding Path="FrameNumber" />
+                                                <Binding Path="$parent[UserControl].((vm:TimelineViewModel)DataContext).Loc[Timeline_FrameLabel]" />
+                                            </MultiBinding>
+                                        </TextBlock.Text>
+                                    </TextBlock>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <!-- Empty State -->
+            <TextBlock Text="{Binding Loc[Timeline_Empty]}"
+                       FontSize="12"
+                       Foreground="{DynamicResource TimelineEmptyTextBrush}"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       IsVisible="{Binding IsEmpty}" />
+        </Panel>
     </Grid>
 </UserControl>

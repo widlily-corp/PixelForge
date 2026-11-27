@@ -138,15 +138,17 @@
                         Padding="16,8" CornerRadius="6"
                         Background="{DynamicResource AccentPrimaryBrush}"
                         BorderBrush="{DynamicResource AccentPrimaryHoverBrush}" BorderThickness="1"
-                        Cursor="Hand">
+                        Cursor="Hand"
+                        AutomationProperties.Name="{Binding Loc[Dlg_RampApplyToGradient]}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <PathIcon Data="{DynamicResource IconGradient}" Width="14" Height="14" Foreground="#0A0E17" />
+                        <PathIcon Data="{DynamicResource IconGradient}" Width="14" Height="14" Foreground="{DynamicResource TextOnAccentBrush}" />
                         <TextBlock Text="{Binding Loc[Dlg_RampApplyToGradient]}" FontSize="12" FontWeight="Bold"
-                                   Foreground="#0A0E17" />
+                                   Foreground="{DynamicResource TextOnAccentBrush}" />
                     </StackPanel>
                 </Button>
 
                 <Button Name="CloseButton" Grid.Column="4" Content="{Binding Loc[Dlg_RampClose]}"
+                        IsCancel="True"
                         Padding="16,8" CornerRadius="6" FontSize="12"
                         Background="{DynamicResource SurfaceCardBrush}"
                         BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"

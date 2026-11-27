@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using PixelForge.App.Services;
 using PixelForge.App.ViewModels;
 using PixelForge.Core.Localization;
 using PixelForge.Core.Models;
@@ -48,6 +49,7 @@ public partial class ColorRampDialog : Window
     private void AttachEvents()
     {
         KeyDown += OnWindowKeyDown;
+        ActualThemeVariantChanged += OnActualThemeVariantChanged;
 
         if (PresetComboBox != null)
         {
@@ -127,6 +129,18 @@ public partial class ColorRampDialog : Window
         }
     }
 
+    private void OnActualThemeVariantChanged(object? sender, EventArgs e)
+    {
+        UpdateSwatchesDisplay();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        base.OnClosed(e);
+        KeyDown -= OnWindowKeyDown;
+        ActualThemeVariantChanged -= OnActualThemeVariantChanged;
+    }
+
     private void SyncPresetSettings()
     {
         if (PresetComboBox == null || StepsSlider == null || HueShiftSlider == null) return;
@@ -173,16 +187,18 @@ public partial class ColorRampDialog : Window
         float hueShift = HueShiftSlider != null ? (float)HueShiftSlider.Value : 30f;
         int presetIndex = PresetComboBox?.SelectedIndex ?? 0;
 
-        if (presetIndex >= 0 && presetIndex <= 4)
+        // Apply user's HueShiftSlider value across all presets while preserving each preset's saturation/lightness curve
+        var settings = presetIndex switch
         {
-            var presetType = (RampPresetType)presetIndex;
-            _currentRamp = ColorRampGenerator.GeneratePreset(presetType, _baseColor, steps);
-        }
-        else
-        {
-            _currentRamp = ColorRampGenerator.GenerateRamp(new ColorRampSettings(_baseColor, steps, hueShift));
-        }
+            0 => new ColorRampSettings(_baseColor, steps, hueShift, saturationShift: 0.15f, lightnessMin: 0.18f, lightnessMax: 0.98f),
+            1 => new ColorRampSettings(_baseColor, steps, hueShift, saturationShift: 0.2f, lightnessMin: 0.12f, lightnessMax: 0.98f),
+            2 => new ColorRampSettings(_baseColor, steps, hueShift, saturationShift: -0.1f, lightnessMin: 0.16f, lightnessMax: 0.98f),
+            3 => new ColorRampSettings(_baseColor, steps, hueShift, saturationShift: 0.15f, lightnessMin: 0.14f, lightnessMax: 0.96f),
+            4 => new ColorRampSettings(_baseColor, steps, hueShift, saturationShift: 0.1f, lightnessMin: 0.15f, lightnessMax: 0.95f),
+            _ => new ColorRampSettings(_baseColor, steps, hueShift)
+        };
 
+        _currentRamp = ColorRampGenerator.GenerateRamp(settings);
         UpdateSwatchesDisplay();
     }
 
@@ -196,8 +212,8 @@ public partial class ColorRampDialog : Window
         int count = _currentRamp.Length;
         int swatchWidth = Math.Clamp(460 / count, 36, 76);
 
-        IBrush borderBrush = GetBrush("BorderStrongBrush", new SolidColorBrush(Color.Parse("#384260")));
-        IBrush textBrush = GetBrush("TextSecondaryBrush", new SolidColorBrush(Color.Parse("#94A3B8")));
+        IBrush borderBrush = PreviewRenderHelper.ResolveBrush(this, "BorderStrongBrush", new SolidColorBrush(Color.Parse("#384260")));
+        IBrush textBrush = PreviewRenderHelper.ResolveBrush(this, "TextSecondaryBrush", new SolidColorBrush(Color.Parse("#94A3B8")));
 
         for (int i = 0; i < count; i++)
         {
@@ -256,26 +272,11 @@ public partial class ColorRampDialog : Window
         if (_toolViewModel != null && _currentRamp.Length > 0)
         {
             string name = PresetComboBox?.SelectedItem is ComboBoxItem item
-                ? item.Content?.ToString() ?? "Рампа"
-                : "Рампа";
+                ? item.Content?.ToString() ?? Loc["Dlg_RampHeader"]
+                : Loc["Dlg_RampHeader"];
 
             _toolViewModel.ApplyRampAsGradient(_currentRamp, name);
             Close();
         }
-    }
-
-    private IBrush GetBrush(string resourceKey, IBrush fallback)
-    {
-        if (this.TryFindResource(resourceKey, out var res) && res is IBrush brush)
-        {
-            return brush;
-        }
-
-        if (Application.Current != null && Application.Current.TryFindResource(resourceKey, out var appRes) && appRes is IBrush ab)
-        {
-            return ab;
-        }
-
-        return fallback;
     }
 }

@@ -1,8 +1,10 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using Avalonia.Controls;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PixelForge.App.Services;
-using PixelForge.App.Views;
 using PixelForge.Core.History;
 using PixelForge.Core.Localization;
 using PixelForge.Core.Models;
@@ -14,7 +16,7 @@ namespace PixelForge.App.ViewModels;
 /// ViewModel coordinating the bottom timeline dock, transport playback controls,
 /// frame navigation and manipulation, cel selection, onion skinning, and preview window.
 /// </summary>
-public partial class TimelineViewModel : ViewModelBase
+public partial class TimelineViewModel : ViewModelBase, IDisposable
 {
     private readonly CanvasViewModel _canvasViewModel;
     private PixelCanvas _canvas;
@@ -22,20 +24,35 @@ public partial class TimelineViewModel : ViewModelBase
     private readonly UndoRedoService _undoRedoService;
     private readonly IExportService? _exportService;
     private readonly IFileDialogService? _fileDialogService;
-    private readonly LocalizationService _loc = LocalizationService.Instance;
 
     private bool _isCollapsed = false;
     private double _timelineHeight = 160.0;
-    private AnimationPreviewWindow? _previewWindow;
+    private Window? _previewWindow;
+    private bool _disposed;
 
     public CanvasViewModel CanvasViewModel => _canvasViewModel;
     public PixelCanvas Canvas => _canvas;
     public IPlaybackService PlaybackService => _playbackService;
     public UndoRedoService UndoRedoService => _undoRedoService;
 
+    /// <summary>
+    /// Optional factory used to instantiate the floating animation preview window without coupling the ViewModel to Views.
+    /// </summary>
+    public Func<CanvasViewModel?, Window?>? PreviewWindowFactory { get; set; }
+
+    /// <summary>
+    /// Raised when opening the animation preview window is requested and no <see cref="PreviewWindowFactory"/> is configured.
+    /// </summary>
+    public event EventHandler<CanvasViewModel>? PreviewWindowRequested;
+
     public ObservableCollection<AnimationFrame> Frames => Canvas.Frames;
     public ObservableCollection<AnimationTag> Tags => Canvas.Tags;
     public ObservableCollection<Layer> Layers => Canvas.Layers;
+
+    public bool IsEmpty => Frames.Count == 0;
+
+    public string StepBackTooltip => StripTrailingKeyHint(Loc["Timeline_StepBack"], "(,)");
+    public string StepForwardTooltip => StripTrailingKeyHint(Loc["Timeline_StepForward"], "(.)");
 
     public event EventHandler<string>? StatusRequested;
 
@@ -161,7 +178,8 @@ public partial class TimelineViewModel : ViewModelBase
         IPlaybackService playbackService,
         UndoRedoService undoRedoService,
         IExportService? exportService = null,
-        IFileDialogService? fileDialogService = null)
+        IFileDialogService? fileDialogService = null,
+        Func<CanvasViewModel?, Window?>? previewWindowFactory = null)
     {
         _canvasViewModel = canvasViewModel ?? throw new ArgumentNullException(nameof(canvasViewModel));
         _canvas = _canvasViewModel.Canvas;
@@ -169,23 +187,33 @@ public partial class TimelineViewModel : ViewModelBase
         _undoRedoService = undoRedoService ?? throw new ArgumentNullException(nameof(undoRedoService));
         _exportService = exportService;
         _fileDialogService = fileDialogService;
+        PreviewWindowFactory = previewWindowFactory;
 
         _playbackService.Attach(_canvasViewModel);
         SubscribeToCanvas(_canvas);
+        LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
 
-        if (_playbackService is ObservableObject obs)
+        if (_playbackService is INotifyPropertyChanged obs)
         {
-            obs.PropertyChanged += (_, e) =>
-            {
-                if (e.PropertyName == nameof(IPlaybackService.IsPlaying))
-                {
-                    OnPropertyChanged(nameof(IsPlaying));
-                }
-                else if (e.PropertyName == nameof(IPlaybackService.IsLooping))
-                {
-                    OnPropertyChanged(nameof(IsLooping));
-                }
-            };
+            obs.PropertyChanged += OnPlaybackServicePropertyChanged;
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, AppLanguage e)
+    {
+        OnPropertyChanged(nameof(StepBackTooltip));
+        OnPropertyChanged(nameof(StepForwardTooltip));
+    }
+
+    private void OnPlaybackServicePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(IPlaybackService.IsPlaying))
+        {
+            OnPropertyChanged(nameof(IsPlaying));
+        }
+        else if (e.PropertyName == nameof(IPlaybackService.IsLooping))
+        {
+            OnPropertyChanged(nameof(IsLooping));
         }
     }
 
@@ -198,6 +226,7 @@ public partial class TimelineViewModel : ViewModelBase
 
         OnPropertyChanged(nameof(Canvas));
         OnPropertyChanged(nameof(Frames));
+        OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(Tags));
         OnPropertyChanged(nameof(Layers));
         OnPropertyChanged(nameof(CurrentFrameIndex));
@@ -213,13 +242,33 @@ public partial class TimelineViewModel : ViewModelBase
     private void SubscribeToCanvas(PixelCanvas canvas)
     {
         canvas.FrameChanged += OnCanvasFrameChanged;
+        canvas.Frames.CollectionChanged += OnFramesCollectionChanged;
         canvas.OnionSkin.PropertyChanged += OnOnionSkinPropertyChanged;
     }
 
     private void UnsubscribeFromCanvas()
     {
         _canvas.FrameChanged -= OnCanvasFrameChanged;
+        _canvas.Frames.CollectionChanged -= OnFramesCollectionChanged;
         _canvas.OnionSkin.PropertyChanged -= OnOnionSkinPropertyChanged;
+    }
+
+    private void OnFramesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(FrameDisplayNumber));
+    }
+
+    private static string StripTrailingKeyHint(string text, string hint)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        return text.Replace($" {hint}", string.Empty, StringComparison.Ordinal)
+                   .Replace(hint, string.Empty, StringComparison.Ordinal)
+                   .Trim();
     }
 
     private void OnOnionSkinPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -367,9 +416,54 @@ public partial class TimelineViewModel : ViewModelBase
             return;
         }
 
-        var previewVm = new AnimationPreviewViewModel(_canvasViewModel);
-        _previewWindow = new AnimationPreviewWindow(previewVm);
-        _previewWindow.Closed += (_, _) => _previewWindow = null;
-        _previewWindow.Show();
+        if (PreviewWindowFactory != null)
+        {
+            _previewWindow = PreviewWindowFactory(_canvasViewModel);
+            if (_previewWindow != null)
+            {
+                _previewWindow.Closed += OnPreviewWindowClosed;
+                _previewWindow.Show();
+            }
+            return;
+        }
+
+        PreviewWindowRequested?.Invoke(this, _canvasViewModel);
+    }
+
+    private void OnPreviewWindowClosed(object? sender, EventArgs e)
+    {
+        if (_previewWindow != null)
+        {
+            _previewWindow.Closed -= OnPreviewWindowClosed;
+            _previewWindow = null;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
+
+        if (_playbackService is INotifyPropertyChanged obs)
+        {
+            obs.PropertyChanged -= OnPlaybackServicePropertyChanged;
+        }
+
+        UnsubscribeFromCanvas();
+
+        if (_previewWindow != null)
+        {
+            var win = _previewWindow;
+            _previewWindow = null;
+            win.Closed -= OnPreviewWindowClosed;
+            win.Close();
+        }
+
+        GC.SuppressFinalize(this);
     }
 }

@@ -1,10 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using Avalonia.Platform;
 using Avalonia.Threading;
+using PixelForge.App.Services;
 using PixelForge.App.ViewModels;
 using PixelForge.Core.Models;
 
@@ -26,11 +25,18 @@ public partial class AnimationPreviewWindow : Window
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
+        ActualThemeVariantChanged += OnActualThemeVariantChanged;
+        UpdateCheckerboardBrush();
     }
 
     public AnimationPreviewWindow(AnimationPreviewViewModel viewModel) : this()
     {
         DataContext = viewModel;
+    }
+
+    private void OnActualThemeVariantChanged(object? sender, EventArgs e)
+    {
+        UpdateCheckerboardBrush();
     }
 
     private void OnDataContextChanged(object? sender, EventArgs e)
@@ -47,6 +53,11 @@ public partial class AnimationPreviewWindow : Window
             _viewModel.RenderRequested += OnRenderRequested;
             RenderPreview();
         }
+        else
+        {
+            PreviewRenderHelper.DisposeBitmap(ref _bitmap, PreviewImage);
+            _compositeBuffer = null;
+        }
     }
 
     private void OnRenderRequested()
@@ -61,11 +72,13 @@ public partial class AnimationPreviewWindow : Window
         }
     }
 
-    private unsafe void RenderPreview()
+    private void RenderPreview()
     {
         var vm = ViewModel;
         if (vm?.Canvas == null)
         {
+            PreviewRenderHelper.DisposeBitmap(ref _bitmap, PreviewImage);
+            _compositeBuffer = null;
             return;
         }
 
@@ -80,77 +93,18 @@ public partial class AnimationPreviewWindow : Window
         }
 
         int scale = vm.Scale;
-
-        if (_bitmap == null || _bitmap.PixelSize.Width != width || _bitmap.PixelSize.Height != height)
-        {
-            _bitmap = new WriteableBitmap(
-                new PixelSize(width, height),
-                new Vector(96, 96),
-                PixelFormat.Bgra8888,
-                AlphaFormat.Premul);
-
-            PreviewImage.Source = _bitmap;
-            _compositeBuffer = new PixelColor[width * height];
-            DrawCheckerboardPattern(width, height, scale);
-        }
-
         if (CheckerContainer.Width != width * scale || CheckerContainer.Height != height * scale)
         {
-            DrawCheckerboardPattern(width, height, scale);
             UpdateDisplaySize(width, height, scale);
+            UpdateCheckerboardBrush();
         }
 
-        _compositeBuffer = canvas.GetFrameCompositePixels(frameIndex, _compositeBuffer);
-
-        using (var locked = _bitmap.Lock())
-        {
-            byte* dst = (byte*)locked.Address.ToPointer();
-            int total = width * height;
-
-            for (int i = 0; i < total; i++)
-            {
-                var c = _compositeBuffer[i];
-                float aNorm = c.A / 255.0f;
-                // Premultiplied BGRA for Skia / Avalonia WriteableBitmap
-                dst[i * 4 + 0] = (byte)(c.B * aNorm); // B
-                dst[i * 4 + 1] = (byte)(c.G * aNorm); // G
-                dst[i * 4 + 2] = (byte)(c.R * aNorm); // R
-                dst[i * 4 + 3] = c.A;                 // A
-            }
-        }
-
-        PreviewImage.InvalidateVisual();
+        PreviewRenderHelper.RenderComposite(canvas, frameIndex, ref _bitmap, ref _compositeBuffer, PreviewImage);
     }
 
-    private void DrawCheckerboardPattern(int width, int height, int scale)
+    private void UpdateCheckerboardBrush()
     {
-        CheckerCanvas.Children.Clear();
-        int cellSize = 8;
-        int displayWidth = width * scale;
-        int displayHeight = height * scale;
-        int cols = (int)Math.Ceiling((double)displayWidth / cellSize);
-        int rows = (int)Math.Ceiling((double)displayHeight / cellSize);
-
-        IBrush lightBrush = this.TryFindResource("CheckerLightBrush", out var lb) && lb is IBrush b1
-            ? b1 : new SolidColorBrush(Color.Parse("#2A2E40"));
-        IBrush darkBrush = this.TryFindResource("CheckerDarkBrush", out var db) && db is IBrush b2
-            ? b2 : new SolidColorBrush(Color.Parse("#1F2332"));
-
-        for (int r = 0; r < rows; r++)
-        {
-            for (int c = 0; c < cols; c++)
-            {
-                var rect = new Avalonia.Controls.Shapes.Rectangle
-                {
-                    Width = cellSize,
-                    Height = cellSize,
-                    Fill = (r + c) % 2 == 0 ? lightBrush : darkBrush
-                };
-                Canvas.SetLeft(rect, c * cellSize);
-                Canvas.SetTop(rect, r * cellSize);
-                CheckerCanvas.Children.Add(rect);
-            }
-        }
+        CheckerBackground.Background = PreviewRenderHelper.CreateCheckerboardBrush(this, cellSize: 8);
     }
 
     private void UpdateDisplaySize(int width, int height, int scale)
@@ -195,11 +149,17 @@ public partial class AnimationPreviewWindow : Window
     {
         base.OnClosed(e);
 
+        DataContextChanged -= OnDataContextChanged;
+        ActualThemeVariantChanged -= OnActualThemeVariantChanged;
+
         if (_viewModel != null)
         {
             _viewModel.RenderRequested -= OnRenderRequested;
             _viewModel.Dispose();
             _viewModel = null;
         }
+
+        PreviewRenderHelper.DisposeBitmap(ref _bitmap, PreviewImage);
+        _compositeBuffer = null;
     }
 }

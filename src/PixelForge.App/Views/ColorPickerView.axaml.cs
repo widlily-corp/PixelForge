@@ -1,10 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using PixelForge.App.Services;
+using PixelForge.App.ViewModels;
 using PixelForge.Core.Localization;
 using PixelForge.Core.Models;
 using PixelForge.Core.Palettes;
@@ -61,7 +65,9 @@ public partial class ColorPickerView : UserControl
     private ActiveColorTarget _activeTarget = ActiveColorTarget.Primary;
     private ColorPickerViewMode _viewMode = ColorPickerViewMode.Wheel;
     private readonly List<PixelColor> _currentPalette = new();
-    private System.ComponentModel.INotifyPropertyChanged? _subscribedInpc;
+    private PaletteViewModel? _boundPaletteVm;
+    private MainViewModel? _boundMainVm;
+    private bool _isSyncingPreset;
 
     public static readonly StyledProperty<PixelColor> PrimaryColorProperty =
         AvaloniaProperty.Register<ColorPickerView, PixelColor>(nameof(PrimaryColor), PixelColor.Black);
@@ -150,6 +156,7 @@ public partial class ColorPickerView : UserControl
 
         SwapColorsButton.Click += (_, _) => SwapColors();
         AddColorButton.Click += (_, _) => AddCurrentColorToPalette();
+        RemoveColorButton.Click += (_, _) => RemoveCurrentColorFromPalette();
         PresetComboBox.SelectionChanged += OnPresetSelectionChanged;
 
         // View mode tabs
@@ -199,9 +206,9 @@ public partial class ColorPickerView : UserControl
     public void SetActiveTarget(ActiveColorTarget target)
     {
         _activeTarget = target;
-        var accentBrush = GetBrush("AccentPrimaryBrush", Brushes.DodgerBlue);
-        var secondaryBrush = GetBrush("AccentSecondaryBrush", Brushes.MediumPurple);
-        var subtleBrush = GetBrush("BorderSubtleBrush", Brushes.DimGray);
+        var accentBrush = PreviewRenderHelper.ResolveBrush(this, "AccentPrimaryBrush", Brushes.DodgerBlue);
+        var secondaryBrush = PreviewRenderHelper.ResolveBrush(this, "AccentSecondaryBrush", Brushes.MediumPurple);
+        var subtleBrush = PreviewRenderHelper.ResolveBrush(this, "BorderSubtleBrush", Brushes.DimGray);
 
         if (target == ActiveColorTarget.Primary)
         {
@@ -225,6 +232,29 @@ public partial class ColorPickerView : UserControl
             UpdateHexTextFromColor(_secondaryColor);
             UpdateWheelFromColor(_secondaryColor);
         }
+
+        UpdateRemoveButtonState();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        ActualThemeVariantChanged += OnActualThemeVariantChanged;
+        SubscribeToDataContext();
+        SyncFromDataContext();
+        SetActiveTarget(_activeTarget);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        ActualThemeVariantChanged -= OnActualThemeVariantChanged;
+        UnsubscribeFromDataContext();
+    }
+
+    private void OnActualThemeVariantChanged(object? sender, EventArgs e)
+    {
+        SetActiveTarget(_activeTarget);
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -244,96 +274,149 @@ public partial class ColorPickerView : UserControl
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
-
-        if (_subscribedInpc != null)
-        {
-            _subscribedInpc.PropertyChanged -= OnDataContextPropertyChanged;
-            _subscribedInpc = null;
-        }
-
-        if (DataContext is System.ComponentModel.INotifyPropertyChanged inpc)
-        {
-            _subscribedInpc = inpc;
-            _subscribedInpc.PropertyChanged += OnDataContextPropertyChanged;
-        }
+        UnsubscribeFromDataContext();
+        SubscribeToDataContext();
         SyncFromDataContext();
     }
 
-    private void OnDataContextPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    private void SubscribeToDataContext()
     {
-        if (e.PropertyName == "PrimaryColor")
+        if (DataContext is MainViewModel mvm)
         {
-            var primaryProp = DataContext?.GetType().GetProperty("PrimaryColor");
-            if (primaryProp != null && primaryProp.GetValue(DataContext) is PixelColor pc && pc != _primaryColor)
+            _boundMainVm = mvm;
+            _boundMainVm.PropertyChanged += OnMainViewModelPropertyChanged;
+            BindPaletteViewModel(mvm.PaletteViewModel);
+        }
+        else if (DataContext is PaletteViewModel pvm)
+        {
+            BindPaletteViewModel(pvm);
+        }
+    }
+
+    private void BindPaletteViewModel(PaletteViewModel? pvm)
+    {
+        if (_boundPaletteVm == pvm)
+        {
+            return;
+        }
+
+        if (_boundPaletteVm != null)
+        {
+            _boundPaletteVm.PropertyChanged -= OnPaletteViewModelPropertyChanged;
+            _boundPaletteVm.Colors.CollectionChanged -= OnPaletteColorsCollectionChanged;
+        }
+
+        _boundPaletteVm = pvm;
+
+        if (_boundPaletteVm != null)
+        {
+            _boundPaletteVm.PropertyChanged += OnPaletteViewModelPropertyChanged;
+            _boundPaletteVm.Colors.CollectionChanged += OnPaletteColorsCollectionChanged;
+        }
+    }
+
+    private void UnsubscribeFromDataContext()
+    {
+        if (_boundMainVm != null)
+        {
+            _boundMainVm.PropertyChanged -= OnMainViewModelPropertyChanged;
+            _boundMainVm = null;
+        }
+
+        BindPaletteViewModel(null);
+    }
+
+    private void OnMainViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.PaletteViewModel) && _boundMainVm != null)
+        {
+            BindPaletteViewModel(_boundMainVm.PaletteViewModel);
+            SyncFromDataContext();
+        }
+    }
+
+    private void OnPaletteColorsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_boundPaletteVm == null)
+        {
+            return;
+        }
+
+        _currentPalette.Clear();
+        _currentPalette.AddRange(_boundPaletteVm.Colors);
+        RebuildSwatches();
+    }
+
+    private void OnPaletteViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_boundPaletteVm == null)
+        {
+            return;
+        }
+
+        if (e.PropertyName == nameof(PaletteViewModel.PrimaryColor))
+        {
+            if (_boundPaletteVm.PrimaryColor != _primaryColor)
             {
-                SetPrimaryColor(pc);
+                SetPrimaryColor(_boundPaletteVm.PrimaryColor);
             }
         }
-        else if (e.PropertyName == "SecondaryColor")
+        else if (e.PropertyName == nameof(PaletteViewModel.SecondaryColor))
         {
-            var secondaryProp = DataContext?.GetType().GetProperty("SecondaryColor");
-            if (secondaryProp != null && secondaryProp.GetValue(DataContext) is PixelColor sc && sc != _secondaryColor)
+            if (_boundPaletteVm.SecondaryColor != _secondaryColor)
             {
-                SetSecondaryColor(sc);
+                SetSecondaryColor(_boundPaletteVm.SecondaryColor);
             }
         }
-        else if (e.PropertyName == "CurrentPalette")
+        else if (e.PropertyName == nameof(PaletteViewModel.CurrentPalette))
         {
-            var paletteProp = DataContext?.GetType().GetProperty("CurrentPalette");
-            if (paletteProp != null && paletteProp.GetValue(DataContext) is Palette pal)
-            {
-                _currentPalette.Clear();
-                _currentPalette.AddRange(pal.Colors);
-                RebuildSwatches();
-            }
+            ApplyPaletteFromViewModel(_boundPaletteVm);
         }
     }
 
     private void SyncFromDataContext()
     {
-        if (DataContext == null)
+        if (_boundPaletteVm == null)
         {
             return;
         }
 
-        var primaryProp = DataContext.GetType().GetProperty("PrimaryColor");
-        if (primaryProp != null && primaryProp.GetValue(DataContext) is PixelColor pc)
+        if (_boundPaletteVm.PrimaryColor != _primaryColor)
         {
-            SetPrimaryColor(pc);
+            SetPrimaryColor(_boundPaletteVm.PrimaryColor);
         }
 
-        var secondaryProp = DataContext.GetType().GetProperty("SecondaryColor");
-        if (secondaryProp != null && secondaryProp.GetValue(DataContext) is PixelColor sc)
+        if (_boundPaletteVm.SecondaryColor != _secondaryColor)
         {
-            SetSecondaryColor(sc);
+            SetSecondaryColor(_boundPaletteVm.SecondaryColor);
         }
 
-        var paletteProp = DataContext.GetType().GetProperty("CurrentPalette");
-        if (paletteProp != null && paletteProp.GetValue(DataContext) is Palette pal)
-        {
-            _currentPalette.Clear();
-            _currentPalette.AddRange(pal.Colors);
-            RebuildSwatches();
-        }
+        ApplyPaletteFromViewModel(_boundPaletteVm);
+    }
+
+    private void ApplyPaletteFromViewModel(PaletteViewModel pvm)
+    {
+        _currentPalette.Clear();
+        _currentPalette.AddRange(pvm.Colors.Count > 0 ? pvm.Colors : pvm.CurrentPalette.Colors);
+        SyncPresetComboBox(pvm.CurrentPalette.Name);
+        RebuildSwatches();
     }
 
     private void SyncToDataContext()
     {
-        if (DataContext == null)
+        if (_boundPaletteVm == null)
         {
             return;
         }
 
-        var primaryProp = DataContext.GetType().GetProperty("PrimaryColor");
-        if (primaryProp != null && primaryProp.CanWrite)
+        if (_boundPaletteVm.PrimaryColor != _primaryColor)
         {
-            primaryProp.SetValue(DataContext, _primaryColor);
+            _boundPaletteVm.PrimaryColor = _primaryColor;
         }
 
-        var secondaryProp = DataContext.GetType().GetProperty("SecondaryColor");
-        if (secondaryProp != null && secondaryProp.CanWrite)
+        if (_boundPaletteVm.SecondaryColor != _secondaryColor)
         {
-            secondaryProp.SetValue(DataContext, _secondaryColor);
+            _boundPaletteVm.SecondaryColor = _secondaryColor;
         }
     }
 
@@ -520,21 +603,53 @@ public partial class ColorPickerView : UserControl
 
     private void OnPresetSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (PresetComboBox.SelectedItem is ComboBoxItem item)
+        if (_isSyncingPreset || PresetComboBox.SelectedItem is not ComboBoxItem item)
         {
-            string? header = item.Content?.ToString();
-            Palette palette = header switch
+            return;
+        }
+
+        string? header = item.Content?.ToString();
+        Palette palette = header switch
+        {
+            "DawnBringer 16" => PalettePresets.DawnBringer16,
+            "Endesga 32" => PalettePresets.Endesga32,
+            "PICO-8" => PalettePresets.Pico8,
+            "GameBoy" => PalettePresets.GameBoy,
+            "NES 54" or "NES" => PalettePresets.Nes,
+            "Cyberpunk Neo" => PalettePresets.CyberpunkNeo,
+            "Solarized" => PalettePresets.Solarized,
+            _ => PalettePresets.Default32
+        };
+        LoadPalette(palette);
+    }
+
+    private void SyncPresetComboBox(string? paletteName)
+    {
+        _isSyncingPreset = true;
+        try
+        {
+            string normalized = paletteName switch
             {
-                "DawnBringer 16" => PalettePresets.DawnBringer16,
-                "Endesga 32" => PalettePresets.Endesga32,
-                "PICO-8" => PalettePresets.Pico8,
-                "GameBoy" => PalettePresets.GameBoy,
-                "NES 54" or "NES" => PalettePresets.Nes,
-                "Cyberpunk Neo" => PalettePresets.CyberpunkNeo,
-                "Solarized" => PalettePresets.Solarized,
-                _ => PalettePresets.Default32
+                "NES" => "NES 54",
+                _ => paletteName ?? string.Empty
             };
-            LoadPalette(palette);
+
+            int matchedIndex = -1;
+            for (int i = 0; i < PresetComboBox.Items.Count; i++)
+            {
+                if (PresetComboBox.Items[i] is ComboBoxItem item &&
+                    string.Equals(item.Content?.ToString(), normalized, StringComparison.OrdinalIgnoreCase))
+                {
+                    matchedIndex = i;
+                    break;
+                }
+            }
+
+            PresetComboBox.SelectedIndex = matchedIndex;
+        }
+        finally
+        {
+            _isSyncingPreset = false;
         }
     }
 
@@ -546,28 +661,54 @@ public partial class ColorPickerView : UserControl
         ArgumentNullException.ThrowIfNull(palette);
         _currentPalette.Clear();
         _currentPalette.AddRange(palette.Colors);
+        SyncPresetComboBox(palette.Name);
         RebuildSwatches();
 
-        if (DataContext is ViewModels.PaletteViewModel pvm && pvm.CurrentPalette != palette)
+        if (_boundPaletteVm != null && _boundPaletteVm.CurrentPalette != palette)
         {
-            pvm.LoadPreset(palette);
+            _boundPaletteVm.LoadPreset(palette);
         }
     }
 
     /// <summary>
-    /// Adds the currently active primary color to the palette swatches.
+    /// Adds the currently active color to the palette swatches.
     /// </summary>
     public void AddCurrentColorToPalette()
     {
-        if (!_currentPalette.Contains(_primaryColor))
+        var color = _activeTarget == ActiveColorTarget.Primary ? _primaryColor : _secondaryColor;
+        if (!_currentPalette.Contains(color))
         {
-            _currentPalette.Add(_primaryColor);
+            _currentPalette.Add(color);
             RebuildSwatches();
 
-            if (DataContext is ViewModels.PaletteViewModel pvm)
+            if (_boundPaletteVm != null && _boundPaletteVm.AddColorCommand.CanExecute(color))
             {
-                pvm.AddColor(_primaryColor);
+                _boundPaletteVm.AddColorCommand.Execute(color);
             }
+        }
+    }
+
+    /// <summary>
+    /// Removes the currently active color from the palette swatches.
+    /// </summary>
+    public void RemoveCurrentColorFromPalette()
+    {
+        var color = _activeTarget == ActiveColorTarget.Primary ? _primaryColor : _secondaryColor;
+        RemoveColorFromPalette(color);
+    }
+
+    private void RemoveColorFromPalette(PixelColor color)
+    {
+        bool removed = _currentPalette.Remove(color);
+        if (_boundPaletteVm != null && _boundPaletteVm.RemoveColorCommand.CanExecute(color))
+        {
+            _boundPaletteVm.RemoveColorCommand.Execute(color);
+            removed = true;
+        }
+
+        if (removed)
+        {
+            RebuildSwatches();
         }
     }
 
@@ -581,27 +722,30 @@ public partial class ColorPickerView : UserControl
                 swatch.Classes.Set("secondary-active", color == _secondaryColor && color != _primaryColor);
             }
         }
+
+        UpdateRemoveButtonState();
     }
 
-    private IBrush GetBrush(string resourceKey, IBrush fallback)
+    private void UpdateRemoveButtonState()
     {
-        if (this.TryFindResource(resourceKey, out var res) && res is IBrush b)
-        {
-            return b;
-        }
-
-        if (Application.Current != null && Application.Current.TryFindResource(resourceKey, out var appRes) && appRes is IBrush ab)
-        {
-            return ab;
-        }
-
-        return fallback;
+        var activeColor = _activeTarget == ActiveColorTarget.Primary ? _primaryColor : _secondaryColor;
+        RemoveColorButton.IsEnabled = _currentPalette.Contains(activeColor);
     }
 
     private void RebuildSwatches()
     {
+        foreach (var child in PaletteWrapPanel.Children)
+        {
+            if (child is Border oldSwatch)
+            {
+                oldSwatch.PointerPressed -= OnSwatchPointerPressed;
+                oldSwatch.ContextMenu = null;
+            }
+        }
+
         PaletteWrapPanel.Children.Clear();
         ColorCountText.Text = Loc.Format("Color_Count", _currentPalette.Count);
+        EmptyPaletteText.IsVisible = _currentPalette.Count == 0;
 
         for (int i = 0; i < _currentPalette.Count; i++)
         {
@@ -621,27 +765,58 @@ public partial class ColorPickerView : UserControl
             {
                 swatch.Classes.Add("active");
             }
+            else if (color == _secondaryColor)
+            {
+                swatch.Classes.Add("secondary-active");
+            }
 
             ToolTip.SetTip(swatch, color.ToHex(color.A < 255));
 
-            swatch.PointerPressed += (s, e) =>
+            var removeMenuItem = new MenuItem
             {
-                var point = e.GetCurrentPoint(swatch);
-                if (point.Properties.IsLeftButtonPressed)
-                {
-                    SetPrimaryColor(color);
-                    SetActiveTarget(ActiveColorTarget.Primary);
-                    e.Handled = true;
-                }
-                else if (point.Properties.IsRightButtonPressed)
-                {
-                    SetSecondaryColor(color);
-                    SetActiveTarget(ActiveColorTarget.Secondary);
-                    e.Handled = true;
-                }
+                Header = Loc["Color_RemoveColorTip"],
+                Tag = color
+            };
+            removeMenuItem.Click += OnSwatchRemoveMenuItemClick;
+            swatch.ContextMenu = new ContextMenu
+            {
+                Items = { removeMenuItem }
             };
 
+            swatch.PointerPressed += OnSwatchPointerPressed;
             PaletteWrapPanel.Children.Add(swatch);
+        }
+
+        UpdateRemoveButtonState();
+    }
+
+    private void OnSwatchPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Border swatch || swatch.Tag is not PixelColor color)
+        {
+            return;
+        }
+
+        var point = e.GetCurrentPoint(swatch);
+        if (point.Properties.IsLeftButtonPressed)
+        {
+            SetPrimaryColor(color);
+            SetActiveTarget(ActiveColorTarget.Primary);
+            e.Handled = true;
+        }
+        else if (point.Properties.IsRightButtonPressed)
+        {
+            SetSecondaryColor(color);
+            SetActiveTarget(ActiveColorTarget.Secondary);
+            e.Handled = true;
+        }
+    }
+
+    private void OnSwatchRemoveMenuItemClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem item && item.Tag is PixelColor color)
+        {
+            RemoveColorFromPalette(color);
         }
     }
 }

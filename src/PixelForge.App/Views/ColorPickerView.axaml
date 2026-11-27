@@ -145,7 +145,8 @@
 
                     <!-- Swap Button -->
                     <Button Name="SwapColorsButton" Grid.Column="1" Classes="swap-btn" Margin="6,0"
-                            ToolTip.Tip="{Binding Loc[Color_SwapTip]}">
+                            ToolTip.Tip="{Binding Loc[Color_SwapTip]}"
+                            AutomationProperties.Name="{Binding Loc[Color_SwapTip]}">
                         <TextBlock Text="⇄" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Foreground="{DynamicResource TextSecondaryBrush}" />
                     </Button>
@@ -174,8 +175,8 @@
                     </Border>
                 </Grid>
 
-                <!-- Hex & Add to Palette Row -->
-                <Grid ColumnDefinitions="Auto,*,Auto">
+                <!-- Hex & Add/Remove Palette Row -->
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto">
                     <TextBlock Grid.Column="0" Text="{Binding Loc[Color_Hex]}" FontSize="10" FontWeight="Bold"
                                Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
                     <TextBox Name="HexTextBox" Grid.Column="1" Text="#000000" Height="26" FontSize="11" ToolTip.Tip="{Binding Loc[Tip_ColorHex]}"
@@ -188,7 +189,15 @@
                              Background="{DynamicResource SurfacePanelBrush}"
                              Foreground="{DynamicResource AccentPrimaryBrush}" FontWeight="Bold" FontSize="14"
                              BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,1,1,1"
-                             CornerRadius="0,4,4,0" ToolTip.Tip="{Binding Loc[Color_AddTip]}" />
+                             CornerRadius="0" ToolTip.Tip="{Binding Loc[Color_AddTip]}"
+                             AutomationProperties.Name="{Binding Loc[Color_AddTip]}" />
+                    <Button Name="RemoveColorButton" Grid.Column="3" Content="−" Height="26" Width="26"
+                             Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                             Background="{DynamicResource SurfacePanelBrush}"
+                             Foreground="{DynamicResource DangerAccentBrush}" FontWeight="Bold" FontSize="14"
+                             BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,1,1,1"
+                             CornerRadius="0,4,4,0" ToolTip.Tip="{Binding Loc[Color_RemoveColorTip]}"
+                             AutomationProperties.Name="{Binding Loc[Color_RemoveColorTip]}" />
                 </Grid>
             </StackPanel>
 
@@ -224,16 +233,26 @@
                         <TextBlock Name="ColorCountText" Grid.Column="1" Text="32" FontSize="10"
                                    Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                     </Grid>
-                    <ScrollViewer Grid.Row="1" MaxHeight="140" VerticalScrollBarVisibility="Auto">
-                        <WrapPanel Name="PaletteWrapPanel" Orientation="Horizontal" Margin="0,2" />
-                    </ScrollViewer>
+                    <Panel Grid.Row="1">
+                        <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto">
+                            <WrapPanel Name="PaletteWrapPanel" Orientation="Horizontal" Margin="0,2" />
+                        </ScrollViewer>
+                        <TextBlock Name="EmptyPaletteText"
+                                   Text="{Binding Loc[Palette_Empty]}"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource TimelineEmptyTextBrush}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Margin="0,16"
+                                   IsVisible="False" />
+                    </Panel>
                 </Grid>
 
-                <!-- 4B. RGB Sliders Container -->
+                <!-- 4C. RGB Sliders Container -->
                 <StackPanel Name="SlidersContainer" Spacing="5" IsVisible="False">
                     <!-- Red -->
                     <Grid ColumnDefinitions="14,*,32">
-                        <TextBlock Grid.Column="0" Text="R" FontSize="11" FontWeight="Bold" Foreground="#EF4444" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="0" Text="R" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ChannelRedBrush}" VerticalAlignment="Center" />
                         <Slider Name="RedSlider" Grid.Column="1" Minimum="0" Maximum="255" Value="0" Margin="6,0" VerticalAlignment="Center" ToolTip.Tip="{Binding Loc[Tip_SliderRed]}" />
                         <TextBlock Name="RedValueText" Grid.Column="2" Text="0" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"
                                    Foreground="{DynamicResource TextSecondaryBrush}" />
@@ -241,7 +260,7 @@
 
                     <!-- Green -->
                     <Grid ColumnDefinitions="14,*,32">
-                        <TextBlock Grid.Column="0" Text="G" FontSize="11" FontWeight="Bold" Foreground="#10B981" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="0" Text="G" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ChannelGreenBrush}" VerticalAlignment="Center" />
                         <Slider Name="GreenSlider" Grid.Column="1" Minimum="0" Maximum="255" Value="0" Margin="6,0" VerticalAlignment="Center" ToolTip.Tip="{Binding Loc[Tip_SliderGreen]}" />
                         <TextBlock Name="GreenValueText" Grid.Column="2" Text="0" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"
                                    Foreground="{DynamicResource TextSecondaryBrush}" />
@@ -249,7 +268,7 @@
 
                     <!-- Blue -->
                     <Grid ColumnDefinitions="14,*,32">
-                        <TextBlock Grid.Column="0" Text="B" FontSize="11" FontWeight="Bold" Foreground="#3B82F6" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="0" Text="B" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource ChannelBlueBrush}" VerticalAlignment="Center" />
                         <Slider Name="BlueSlider" Grid.Column="1" Minimum="0" Maximum="255" Value="0" Margin="6,0" VerticalAlignment="Center" ToolTip.Tip="{Binding Loc[Tip_SliderBlue]}" />
                         <TextBlock Name="BlueValueText" Grid.Column="2" Text="0" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"
                                    Foreground="{DynamicResource TextSecondaryBrush}" />

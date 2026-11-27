@@ -186,4 +186,101 @@ public class TimelineViewModelTests
         timelineVm.ToggleCollapseCommand.Execute(null);
         timelineVm.IsCollapsed.Should().BeFalse();
     }
+
+    [Fact]
+    public void TimelineViewModel_OpenPreviewWindow_RaisesEventWhenNoFactoryConfigured()
+    {
+        // Arrange
+        var canvas = new PixelCanvas(16, 16);
+        var canvasVm = new CanvasViewModel(canvas);
+        using var playback = new PlaybackService();
+        var undoRedo = new UndoRedoService();
+        using var timelineVm = new TimelineViewModel(canvasVm, playback, undoRedo);
+
+        CanvasViewModel? requestedCanvasVm = null;
+        timelineVm.PreviewWindowRequested += (_, cvm) => requestedCanvasVm = cvm;
+
+        // Act
+        timelineVm.OpenPreviewWindowCommand.Execute(null);
+
+        // Assert
+        requestedCanvasVm.Should().BeSameAs(canvasVm);
+    }
+
+    [Fact]
+    public void TimelineViewModel_StepTooltips_StripConflictingCommaAndPeriodHints()
+    {
+        // Arrange
+        var canvas = new PixelCanvas(16, 16);
+        var canvasVm = new CanvasViewModel(canvas);
+        using var playback = new PlaybackService();
+        var undoRedo = new UndoRedoService();
+        using var timelineVm = new TimelineViewModel(canvasVm, playback, undoRedo);
+
+        // Act & Assert
+        timelineVm.StepBackTooltip.Should().NotContain("(,)");
+        timelineVm.StepForwardTooltip.Should().NotContain("(.)");
+        timelineVm.StepBackTooltip.Should().NotBeNullOrWhiteSpace();
+        timelineVm.StepForwardTooltip.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public void TimelineViewModel_Dispose_UnsubscribesFromCanvasAndPlaybackEvents()
+    {
+        // Arrange
+        var canvas = new PixelCanvas(16, 16);
+        canvas.AddFrame(durationMs: 100);
+        var canvasVm = new CanvasViewModel(canvas);
+        using var playback = new PlaybackService();
+        var undoRedo = new UndoRedoService();
+        var timelineVm = new TimelineViewModel(canvasVm, playback, undoRedo);
+
+        var changedProperties = new List<string?>();
+        timelineVm.PropertyChanged += (_, e) => changedProperties.Add(e.PropertyName);
+
+        // Act
+        timelineVm.Dispose();
+        changedProperties.Clear();
+        canvas.SwitchToFrame(1);
+        playback.IsLooping = !playback.IsLooping;
+
+        // Assert
+        changedProperties.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AnimationPreviewViewModel_SettingCanvasViewModelToNull_ClearsStaleCanvas()
+    {
+        // Arrange
+        var canvas = new PixelCanvas(16, 16);
+        var canvasVm = new CanvasViewModel(canvas);
+        using var previewVm = new AnimationPreviewViewModel(canvasVm);
+        previewVm.Canvas.Should().BeSameAs(canvas);
+
+        // Act
+        previewVm.CanvasViewModel = null;
+
+        // Assert
+        previewVm.Canvas.Should().BeNull();
+        previewVm.FrameCount.Should().Be(0);
+        previewVm.FrameCounterText.Should().Be("0 / 0");
+    }
+
+    [Fact]
+    public void PaletteViewModel_Dispose_CanBeCalledSafely()
+    {
+        // Arrange
+        var paletteVm = new PaletteViewModel();
+        var customColor = new PixelColor(12, 34, 56, 255);
+        paletteVm.AddColorCommand.Execute(customColor);
+        paletteVm.Colors.Should().Contain(customColor);
+
+        // Act
+        paletteVm.RemoveColorCommand.Execute(customColor);
+        paletteVm.Dispose();
+        paletteVm.Dispose();
+
+        // Assert
+        paletteVm.Colors.Should().NotContain(customColor);
+    }
 }

@@ -85,9 +85,9 @@ public partial class AnimationPreviewViewModel : ViewModelBase, IDisposable
                 if (_canvasViewModel != null)
                 {
                     _canvasViewModel.PropertyChanged += OnCanvasViewModelPropertyChanged;
-                    Canvas = _canvasViewModel.Canvas;
                 }
 
+                Canvas = _canvasViewModel?.Canvas;
                 OnPropertyChanged(nameof(CanvasViewModel));
             }
         }
@@ -176,6 +176,12 @@ public partial class AnimationPreviewViewModel : ViewModelBase, IDisposable
 
     partial void OnIsPlayingChanged(bool value)
     {
+        if (_disposed)
+        {
+            _ticker.Stop();
+            return;
+        }
+
         if (value)
         {
             UpdateTimerInterval();
@@ -338,7 +344,13 @@ public partial class AnimationPreviewViewModel : ViewModelBase, IDisposable
 
     private void UpdateFrameCounterText()
     {
-        int total = Math.Max(1, FrameCount);
+        if (Canvas == null || FrameCount <= 0)
+        {
+            FrameCounterText = "0 / 0";
+            return;
+        }
+
+        int total = FrameCount;
         int current = Math.Clamp(CurrentPreviewFrameIndex + 1, 1, total);
         FrameCounterText = $"{current} / {total} ({CurrentFrameDurationMs}ms)";
     }

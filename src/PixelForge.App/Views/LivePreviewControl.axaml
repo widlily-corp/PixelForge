@@ -33,7 +33,8 @@
                                   Classes="action-btn"
                                   Width="22" Height="22" Padding="2"
                                   IsChecked="True"
-                                  ToolTip.Tip="{Binding [Tip_PreviewToggle], Source={x:Static loc:LocalizationService.Instance}}">
+                                  ToolTip.Tip="{Binding [Tip_PreviewToggle], Source={x:Static loc:LocalizationService.Instance}}"
+                                  AutomationProperties.Name="{Binding [Tip_PreviewToggle], Source={x:Static loc:LocalizationService.Instance}}">
                         <Panel>
                             <PathIcon Data="{DynamicResource IconArrowUp}" Width="10" Height="10"
                                       IsVisible="{Binding #PreviewCollapseToggle.IsChecked}"
@@ -59,24 +60,26 @@
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch">
                 <!-- Checkerboard Pattern Area -->
-                <Panel HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <!-- Checkerboard Canvas / Pattern -->
-                    <Border Name="CheckerContainer"
-                            BorderBrush="{DynamicResource BorderStrongBrush}"
-                            BorderThickness="1"
-                            BoxShadow="0 4 12 #20000000">
-                        <Panel Name="CheckerPanel">
-                            <!-- Background Checkerboard Drawing -->
-                            <Canvas Name="CheckerCanvas" IsHitTestVisible="False" />
-                            <!-- 1x Crisp Pixel Art Image -->
-                            <Image Name="PreviewImage"
-                                   Stretch="None"
-                                   RenderOptions.BitmapInterpolationMode="None"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center" />
-                        </Panel>
-                    </Border>
-                </Panel>
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                    <Panel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="6">
+                        <!-- Checkerboard Canvas / Pattern -->
+                        <Border Name="CheckerContainer"
+                                BorderBrush="{DynamicResource BorderStrongBrush}"
+                                BorderThickness="1"
+                                BoxShadow="0 4 12 #20000000">
+                            <Panel Name="CheckerPanel">
+                                <!-- Background Checkerboard Drawing -->
+                                <Border Name="CheckerBackground" IsHitTestVisible="False" />
+                                <!-- Crisp Pixel Art Image -->
+                                <Image Name="PreviewImage"
+                                       Stretch="None"
+                                       RenderOptions.BitmapInterpolationMode="None"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                            </Panel>
+                        </Border>
+                    </Panel>
+                </ScrollViewer>
             </Border>
 
             <!-- Scale Selector Toolbar -->
@@ -86,7 +89,7 @@
                            FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                 <Button Name="Scale1xButton" Grid.Column="1" Content="1x" Margin="2,0" Padding="8,3"
                         FontSize="11" FontWeight="SemiBold" CornerRadius="4"
-                        Background="{DynamicResource AccentPrimaryBrush}" Foreground="#0A0E17"
+                        Background="{DynamicResource AccentPrimaryBrush}" Foreground="{DynamicResource TextOnAccentBrush}"
                         ToolTip.Tip="{Binding [Tip_Preview1x], Source={x:Static loc:LocalizationService.Instance}}" />
                 <Button Name="Scale2xButton" Grid.Column="2" Content="2x" Margin="2,0" Padding="8,3"
                         FontSize="11" CornerRadius="4"

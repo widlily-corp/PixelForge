@@ -8,8 +8,8 @@
         x:Class="PixelForge.App.Views.AnimationPreviewWindow"
         x:DataType="vm:AnimationPreviewViewModel"
         Title="{Binding [Dlg_AnimPreviewTitle], Source={x:Static loc:LocalizationService.Instance}}"
-        Width="420" Height="460"
-        MinWidth="320" MinHeight="340"
+        Width="440" Height="460"
+        MinWidth="380" MinHeight="340"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource SurfaceBaseBrush}">
 
@@ -50,7 +50,7 @@
         </Style>
         <Style Selector="Button.seg-btn.active">
             <Setter Property="Background" Value="{DynamicResource AccentPrimaryBrush}" />
-            <Setter Property="Foreground" Value="#0A0E17" />
+            <Setter Property="Foreground" Value="{DynamicResource TextOnAccentBrush}" />
             <Setter Property="FontWeight" Value="Bold" />
             <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimaryBrush}" />
         </Style>
@@ -89,6 +89,7 @@
                         Classes="preview-btn"
                         Command="{Binding TogglePlayCommand}"
                         ToolTip.Tip="{Binding [AnimPreview_Play], Source={x:Static loc:LocalizationService.Instance}}"
+                        AutomationProperties.Name="{Binding [AnimPreview_Play], Source={x:Static loc:LocalizationService.Instance}}"
                         Margin="0,0,4,0">
                     <Panel>
                         <PathIcon Data="{DynamicResource IconPlay}" Width="12" Height="12"
@@ -105,6 +106,7 @@
                         Classes="preview-btn"
                         Command="{Binding StepBackwardCommand}"
                         ToolTip.Tip="{Binding [AnimPreview_StepBackward], Source={x:Static loc:LocalizationService.Instance}}"
+                        AutomationProperties.Name="{Binding [AnimPreview_StepBackward], Source={x:Static loc:LocalizationService.Instance}}"
                         Margin="0,0,4,0">
                     <PathIcon Data="{DynamicResource IconStepBackward}" Width="12" Height="12" />
                 </Button>
@@ -114,6 +116,7 @@
                         Classes="preview-btn"
                         Command="{Binding StepForwardCommand}"
                         ToolTip.Tip="{Binding [AnimPreview_StepForward], Source={x:Static loc:LocalizationService.Instance}}"
+                        AutomationProperties.Name="{Binding [AnimPreview_StepForward], Source={x:Static loc:LocalizationService.Instance}}"
                         Margin="0,0,8,0">
                     <PathIcon Data="{DynamicResource IconStepForward}" Width="12" Height="12" />
                 </Button>
@@ -139,6 +142,7 @@
                               Classes="loop-btn"
                               IsChecked="{Binding IsLooping}"
                               ToolTip.Tip="{Binding [AnimPreview_Loop], Source={x:Static loc:LocalizationService.Instance}}"
+                              AutomationProperties.Name="{Binding [AnimPreview_Loop], Source={x:Static loc:LocalizationService.Instance}}"
                               Margin="4,0,0,0">
                     <PathIcon Data="{DynamicResource IconLoop}" Width="12" Height="12" />
                 </ToggleButton>
@@ -160,7 +164,7 @@
                             BoxShadow="0 6 20 #30000000">
                         <Panel Name="CheckerPanel">
                             <!-- Background Checkerboard -->
-                            <Canvas Name="CheckerCanvas" IsHitTestVisible="False" />
+                            <Border Name="CheckerBackground" IsHitTestVisible="False" />
                             <!-- Nearest-Neighbor Scaled Pixel Art Image -->
                             <Image Name="PreviewImage"
                                    Stretch="None"
@@ -181,10 +185,10 @@
                 CornerRadius="6"
                 Padding="8,6"
                 Margin="0,8,0,0">
-            <Grid ColumnDefinitions="Auto,*,Auto">
+            <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center">
 
                 <!-- Scale Selector -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,12,2">
                     <TextBlock Text="{Binding [AnimPreview_Scale], Source={x:Static loc:LocalizationService.Instance}}"
                                FontSize="11"
                                Foreground="{DynamicResource TextMutedBrush}"
@@ -224,7 +228,7 @@
                 </StackPanel>
 
                 <!-- Speed Selector -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2">
                     <TextBlock Text="{Binding [AnimPreview_Speed], Source={x:Static loc:LocalizationService.Instance}}"
                                FontSize="11"
                                Foreground="{DynamicResource TextMutedBrush}"
@@ -262,7 +266,7 @@
                         </Button.CommandParameter>
                     </Button>
                 </StackPanel>
-            </Grid>
+            </WrapPanel>
         </Border>
     </Grid>
 </Window>

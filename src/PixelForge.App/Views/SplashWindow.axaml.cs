@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
+using PixelForge.App.Services;
 using PixelForge.Core.Localization;
 using PixelForge.Core.Services;
 
@@ -12,8 +13,8 @@ namespace PixelForge.App.Views;
 /// </summary>
 public partial class SplashWindow : Window
 {
-    private static readonly IBrush BrushGreen = new SolidColorBrush(Color.Parse("#10B981"));
-    private static readonly IBrush BrushCyan = new SolidColorBrush(Color.Parse("#00D2FF"));
+    private static readonly IBrush DefaultSuccessBrush = new SolidColorBrush(Color.Parse("#10B981"));
+    private static readonly IBrush DefaultAccentBrush = new SolidColorBrush(Color.Parse("#00D2FF"));
 
     public SplashWindow()
     {
@@ -30,6 +31,8 @@ public partial class SplashWindow : Window
         if (TelemetrySkiaText != null) TelemetrySkiaText.Text = loc.Get("Splash_TelemetrySkia");
         if (TelemetryUndoText != null) TelemetryUndoText.Text = loc.Get("Splash_TelemetryUndo");
         if (SystemTagText != null) SystemTagText.Text = loc.Get("Splash_SystemTag");
+        if (StatusText != null) StatusText.Text = loc.Get("Splash_StageServices");
+        if (DetailText != null) DetailText.Text = loc.Get("Splash_StageServicesDetail");
     }
 
     /// <summary>
@@ -59,25 +62,28 @@ public partial class SplashWindow : Window
                 PercentText.Text = $"{progress.Percentage}%";
             }
 
+            var successBrush = PreviewRenderHelper.ResolveBrush(this, "AccentSuccessBrush", DefaultSuccessBrush);
+            var accentBrush = PreviewRenderHelper.ResolveBrush(this, "AccentPrimaryBrush", DefaultAccentBrush);
+
             // Dynamically illuminate telemetry modules as initialization stages advance
             if (progress.Percentage >= 20 && DotRam != null)
             {
-                DotRam.Foreground = BrushGreen;
+                DotRam.Foreground = successBrush;
             }
 
             if (progress.Percentage >= 45 && DotJit != null)
             {
-                DotJit.Foreground = BrushGreen;
+                DotJit.Foreground = successBrush;
             }
 
             if (progress.Percentage >= 75 && DotSkia != null)
             {
-                DotSkia.Foreground = BrushCyan;
+                DotSkia.Foreground = accentBrush;
             }
 
             if (progress.Percentage >= 90 && DotUndo != null)
             {
-                DotUndo.Foreground = BrushCyan;
+                DotUndo.Foreground = accentBrush;
             }
         });
     }
