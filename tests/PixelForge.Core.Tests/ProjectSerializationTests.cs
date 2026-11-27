@@ -197,4 +197,136 @@ public class ProjectSerializationTests : IDisposable
         autosaveService.Stop();
         await autosaveService.DisposeAsync();
     }
+
+    [Fact]
+    public async Task AutosaveService_WhenProviderThrows_RaisesAutosaveFailed()
+    {
+        // Arrange
+        var customPath = Path.Combine(_tempDirectory, "autosave_err.pxproj");
+        await using var autosaveService = new AutosaveService(_service, customPath);
+        Exception? captured = null;
+        autosaveService.AutosaveFailed += (_, ex) => captured = ex;
+
+        autosaveService.Start(() => throw new InvalidOperationException("Provider failed"), TimeSpan.FromMinutes(5));
+
+        // Act
+        await autosaveService.TriggerSaveAsync();
+
+        // Assert
+        captured.Should().BeOfType<InvalidOperationException>();
+        autosaveService.IsRunning.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AutosaveService_StopAndDisposeAsync_DoNotBlockAndStopRunning()
+    {
+        // Arrange
+        var customPath = Path.Combine(_tempDirectory, "autosave_stop.pxproj");
+        var autosaveService = new AutosaveService(_service, customPath);
+        var project = Project.FromCanvas(new PixelCanvas(4, 4));
+        autosaveService.Start(() => project, TimeSpan.FromMilliseconds(50));
+
+        // Act
+        autosaveService.Stop();
+        var runningAfterStop = autosaveService.IsRunning;
+        await autosaveService.DisposeAsync();
+
+        // Assert
+        runningAfterStop.Should().BeFalse();
+        autosaveService.IsRunning.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AutosaveService_WhenSaveLockTimesOut_RaisesAutosaveFailed()
+    {
+        // Arrange
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var saveStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blockingService = new BlockingProjectService(saveStarted, gate.Task);
+        var customPath = Path.Combine(_tempDirectory, "autosave_timeout.pxproj");
+        await using var autosaveService = new AutosaveService(blockingService, customPath);
+
+        var project = Project.FromCanvas(new PixelCanvas(4, 4));
+        autosaveService.Start(() => project, TimeSpan.FromMinutes(5));
+
+        Exception? captured = null;
+        autosaveService.AutosaveFailed += (_, ex) => captured = ex;
+
+        // Act: hold lock in first save while second save waits > 5s timeout
+        var firstSaveTask = autosaveService.TriggerSaveAsync();
+        await saveStarted.Task;
+
+        var secondSaveTask = autosaveService.TriggerSaveAsync();
+        await secondSaveTask;
+
+        gate.SetResult();
+        await firstSaveTask;
+
+        // Assert
+        captured.Should().BeOfType<TimeoutException>();
+    }
+
+    [Fact]
+    public void ProjectService_ValidateProject_NullLayerName_ThrowsInvalidDataException()
+    {
+        // Arrange
+        var project = new Project(4, 4) { FormatVersion = 1 };
+        project.Layers.Add(new LayerData
+        {
+            Name = null!,
+            Pixels = new byte[4 * 4 * 4]
+        });
+
+        // Act
+        Action act = () => _service.ValidateProject(project);
+
+        // Assert
+        act.Should().Throw<InvalidDataException>()
+            .WithMessage("*null name*");
+    }
+
+    [Fact]
+    public async Task ProjectService_SaveProjectAsync_ConcurrentSaves_SucceedWithoutTempCollision()
+    {
+        // Arrange
+        var filePath = Path.Combine(_tempDirectory, "concurrent.pxproj");
+        var canvas = new PixelCanvas(8, 8);
+        canvas.ActiveLayer!.SetPixel(2, 2, PixelColor.Cyan);
+        var project = Project.FromCanvas(canvas);
+
+        // Act
+        var saves = Enumerable.Range(0, 6)
+            .Select(_ => _service.SaveProjectAsync(project, filePath))
+            .ToArray();
+        await Task.WhenAll(saves);
+
+        // Assert
+        var leftoverTemps = Directory.GetFiles(_tempDirectory, "*.tmp");
+        leftoverTemps.Should().BeEmpty();
+        var loaded = await _service.LoadProjectAsync(filePath);
+        loaded.Width.Should().Be(8);
+    }
+
+    private sealed class BlockingProjectService : IProjectService
+    {
+        private readonly TaskCompletionSource _started;
+        private readonly Task _releaseGate;
+
+        public BlockingProjectService(TaskCompletionSource started, Task releaseGate)
+        {
+            _started = started;
+            _releaseGate = releaseGate;
+        }
+
+        public async Task SaveProjectAsync(Project project, string filePath, CancellationToken cancellationToken = default)
+        {
+            _started.TrySetResult();
+            await _releaseGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        public Task<Project> LoadProjectAsync(string filePath, CancellationToken cancellationToken = default)
+            => Task.FromResult(new Project(4, 4));
+
+        public void ValidateProject(Project project) { }
+    }
 }

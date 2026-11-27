@@ -350,5 +350,138 @@ public class AnimationExportTests : IDisposable
             _exportService.ExportPngSequenceAsync(canvas, _tempDirectory, "cancel", cancellationToken: cts.Token));
     }
 
+    [Fact]
+    public async Task GifEncoder_ScaledDimensionsExceedUShortMax_ThrowsArgumentOutOfRangeException()
+    {
+        // Arrange
+        var pixels = new PixelColor[100 * 10];
+        var frames = new[] { (pixels, 100, 10, 100) };
+        using var ms = new MemoryStream();
+
+        // Act
+        Func<Task> act = async () => await GifEncoder.EncodeAsync(frames, ms, scale: 700); // 100 * 700 = 70000 > 65535
+
+        // Assert
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
+    }
+
+    [Fact]
+    public async Task GifEncoder_ExtremeFrameDurations_ClampsDelayCentiseconds()
+    {
+        // Arrange
+        var pixels = new PixelColor[2 * 2];
+        var frames = new[]
+        {
+            (pixels, 2, 2, 0),          // clamped to 1 cs
+            (pixels, 2, 2, 1_000_000)   // clamped to 65535 cs
+        };
+        using var ms = new MemoryStream();
+
+        // Act
+        await GifEncoder.EncodeAsync(frames, ms, scale: 1);
+
+        // Assert: parse GCE delay fields in the encoded GIF bytes
+        var bytes = ms.ToArray();
+        var delays = new List<ushort>();
+        for (int i = 0; i < bytes.Length - 6; i++)
+        {
+            if (bytes[i] == 0x21 && bytes[i + 1] == 0xF9 && bytes[i + 2] == 0x04)
+            {
+                ushort delayCs = BitConverter.ToUInt16(bytes, i + 4);
+                delays.Add(delayCs);
+            }
+        }
+
+        delays.Should().Equal((ushort)1, ushort.MaxValue);
+    }
+
+    [Fact]
+    public async Task ExportGifAsync_WithHeavyColorCountAndScale_DecodesWithScaledDimensions()
+    {
+        // Arrange: > 256 unique colors quantized at native resolution then scaled by 2
+        var canvas = new PixelCanvas(20, 20);
+        var layer = canvas.ActiveLayer!;
+        for (int y = 0; y < 20; y++)
+        {
+            for (int x = 0; x < 20; x++)
+            {
+                layer.SetPixel(x, y, new PixelColor((byte)(x * 12), (byte)(y * 12), (byte)((x + y) * 6), 255));
+            }
+        }
+
+        using var ms = new MemoryStream();
+
+        // Act
+        await _exportService.ExportGifAsync(canvas, ms, scale: 2);
+        ms.Position = 0;
+
+        // Assert
+        using var codec = SKCodec.Create(ms);
+        codec.Should().NotBeNull();
+        codec!.Info.Width.Should().Be(40);
+        codec.Info.Height.Should().Be(40);
+        codec.FrameCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ExportGifAsync_ToFile_WhenCancelled_PreservesExistingFileAndCleansTempFiles()
+    {
+        // Arrange
+        var canvas = CreateTestAnimatedCanvas(8, 8, frameCount: 2);
+        var outputPath = Path.Combine(_tempDirectory, "existing.gif");
+        byte[] sentinel = [0x47, 0x49, 0x46, 0x00];
+        await File.WriteAllBytesAsync(outputPath, sentinel);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        // Act
+        Func<Task> act = async () => await _exportService.ExportGifAsync(canvas, outputPath, scale: 1, cts.Token);
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        (await File.ReadAllBytesAsync(outputPath)).Should().Equal(sentinel);
+        Directory.GetFiles(_tempDirectory, "*.tmp").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ExportSpritesheetAsync_DimensionOverflow_ThrowsOverflowException()
+    {
+        // Arrange
+        var canvas = CreateTestAnimatedCanvas(100, 100, frameCount: 1);
+        var settings = new SpritesheetSettings { Scale = 500 }; // 50000 * 50000 * 4 overflows int32
+        var imagePath = Path.Combine(_tempDirectory, "overflow.png");
+
+        // Act
+        Func<Task> act = async () => await _exportService.ExportSpritesheetAsync(canvas, imagePath, null, settings);
+
+        // Assert
+        await act.Should().ThrowAsync<OverflowException>();
+    }
+
+    [Fact]
+    public async Task ExportSpritesheetAsync_WhenCancelled_PreservesExistingFilesAndCleansTempFiles()
+    {
+        // Arrange
+        var canvas = CreateTestAnimatedCanvas(8, 8, frameCount: 2);
+        var imagePath = Path.Combine(_tempDirectory, "existing_sheet.png");
+        var jsonPath = Path.Combine(_tempDirectory, "existing_sheet.json");
+        await File.WriteAllBytesAsync(imagePath, [1, 2, 3]);
+        await File.WriteAllTextAsync(jsonPath, "{\"old\":true}");
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        // Act
+        Func<Task> act = async () => await _exportService.ExportSpritesheetAsync(
+            canvas, imagePath, jsonPath, new SpritesheetSettings(), cts.Token);
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        (await File.ReadAllBytesAsync(imagePath)).Should().Equal(1, 2, 3);
+        (await File.ReadAllTextAsync(jsonPath)).Should().Be("{\"old\":true}");
+        Directory.GetFiles(_tempDirectory, "*.tmp").Should().BeEmpty();
+    }
+
     #endregion
 }

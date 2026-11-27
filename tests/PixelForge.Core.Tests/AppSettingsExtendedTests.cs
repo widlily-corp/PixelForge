@@ -255,4 +255,137 @@ public class AppSettingsExtendedTests
         clone.DefaultCanvasWidth.Should().Be(128);
         clone.RecentProjects.Should().HaveCount(2);
     }
+
+    [Fact]
+    public void AppSettings_UpperOutOfBoundsAndInvalidHex_ShouldBeSanitizedOnLoadAndApplySettings()
+    {
+        var tempFile = Path.Combine(Path.GetTempPath(), $"settings_ext_{Guid.NewGuid():N}.json");
+        try
+        {
+            var rawJson = """
+            {
+                "language": "UnknownLang",
+                "defaultCanvasWidth": 99999,
+                "defaultCanvasHeight": 99999,
+                "tileGridWidth": 5000,
+                "tileGridHeight": 5000,
+                "checkerSize": 1000,
+                "pixelGridMinZoom": 200.0,
+                "defaultStabilizerStrength": 99,
+                "defaultBrushSize": 999,
+                "autosaveIntervalMinutes": 500,
+                "maxUndoSteps": 999999,
+                "colorCheckerLight": "not-a-hex",
+                "colorCheckerDark": "#GGGGGG"
+            }
+            """;
+            File.WriteAllText(tempFile, rawJson);
+
+            var service = new AppSettingsService(tempFile);
+
+            service.Language.Should().Be(AppLanguage.Russian);
+            service.DefaultCanvasWidth.Should().Be(4096);
+            service.DefaultCanvasHeight.Should().Be(4096);
+            service.TileGridWidth.Should().Be(1024);
+            service.TileGridHeight.Should().Be(1024);
+            service.CheckerSize.Should().Be(256);
+            service.PixelGridMinZoom.Should().Be(32.0);
+            service.DefaultStabilizerStrength.Should().Be(10);
+            service.DefaultBrushSize.Should().Be(64);
+            service.AutosaveIntervalMinutes.Should().Be(60);
+            service.MaxUndoSteps.Should().Be(500);
+            service.ColorCheckerLight.Should().Be("#2A2E40");
+            service.ColorCheckerDark.Should().Be("#1F2332");
+
+            // Also validate ApplySettings & property setters reject invalid hex
+            service.ColorCheckerLight = "invalid_hex";
+            service.ColorCheckerLight.Should().Be("#2A2E40");
+
+            var badSnapshot = new AppSettingsData
+            {
+                DefaultCanvasWidth = 8192,
+                MaxUndoSteps = 5, // positive but below 10 -> clamps to 10
+                ColorCheckerLight = "not-hex",
+                ColorCheckerDark = "#123456"
+            };
+            service.ApplySettings(badSnapshot);
+
+            service.DefaultCanvasWidth.Should().Be(4096);
+            service.MaxUndoSteps.Should().Be(10);
+            service.ColorCheckerLight.Should().Be("#2A2E40");
+            service.ColorCheckerDark.Should().Be("#123456");
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void RecentProjects_WithInvalidPathChars_ShouldNotThrow()
+    {
+        var tempFile = Path.Combine(Path.GetTempPath(), $"settings_ext_{Guid.NewGuid():N}.json");
+        try
+        {
+            var service = new AppSettingsService(tempFile);
+            string invalidPath = "C:\\bad\0path\\project.pxproj";
+
+            Action addAct = () => service.AddRecentProject(invalidPath);
+            Action removeAct = () => service.RemoveRecentProject(invalidPath);
+
+            addAct.Should().NotThrow();
+            removeAct.Should().NotThrow();
+            service.RecentProjects.Should().BeEmpty();
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void Save_WhenPathIsExistingDirectory_ShouldRaiseSaveFailedEvent()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"settings_dir_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var service = new AppSettingsService(tempDir);
+            Exception? captured = null;
+            service.SaveFailed += (_, ex) => captured = ex;
+
+            service.IsDarkTheme = false;
+
+            captured.Should().NotBeNull();
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task Save_ConcurrentMutations_ShouldSucceedWithoutTempFileLeaks()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"settings_conc_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var tempFile = Path.Combine(tempDir, "settings.json");
+        try
+        {
+            var service = new AppSettingsService(tempFile);
+
+            var tasks = Enumerable.Range(1, 16)
+                .Select(i => Task.Run(() => service.DefaultBrushSize = i))
+                .ToArray();
+            await Task.WhenAll(tasks);
+
+            Directory.GetFiles(tempDir, "*.tmp").Should().BeEmpty();
+            var reloaded = new AppSettingsService(tempFile);
+            reloaded.DefaultBrushSize.Should().BeInRange(1, 16);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true);
+        }
+    }
 }

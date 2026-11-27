@@ -1,6 +1,9 @@
+using System.Diagnostics;
+using System.Security;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using PixelForge.Core.Localization;
+using PixelForge.Core.Models;
 
 namespace PixelForge.Core.Services;
 
@@ -123,6 +126,7 @@ public class AppSettingsService
     };
 
     private readonly string _settingsFilePath;
+    private readonly object _syncLock = new();
     private AppSettingsData _data = new();
 
     /// <summary>
@@ -131,118 +135,146 @@ public class AppSettingsService
     public event EventHandler? SettingsChanged;
 
     /// <summary>
+    /// Event raised when persisting settings to disk fails.
+    /// </summary>
+    public event EventHandler<Exception>? SaveFailed;
+
+    /// <summary>
     /// Current raw settings snapshot.
     /// </summary>
-    public AppSettingsData Data => _data;
+    public AppSettingsData Data
+    {
+        get
+        {
+            lock (_syncLock)
+            {
+                return _data;
+            }
+        }
+    }
 
     public AppLanguage Language
     {
-        get => Enum.TryParse<AppLanguage>(_data.Language, true, out var lang) ? lang : AppLanguage.Russian;
+        get
+        {
+            lock (_syncLock)
+            {
+                return Enum.TryParse<AppLanguage>(_data.Language, true, out var lang) ? lang : AppLanguage.Russian;
+            }
+        }
         set
         {
-            _data.Language = value.ToString();
+            lock (_syncLock)
+            {
+                _data.Language = value.ToString();
+            }
             Save();
         }
     }
 
     public bool IsDarkTheme
     {
-        get => _data.IsDarkTheme;
+        get { lock (_syncLock) return _data.IsDarkTheme; }
         set
         {
-            _data.IsDarkTheme = value;
+            lock (_syncLock) { _data.IsDarkTheme = value; }
             Save();
         }
     }
 
     public bool CheckUpdatesOnStartup
     {
-        get => _data.CheckUpdatesOnStartup;
+        get { lock (_syncLock) return _data.CheckUpdatesOnStartup; }
         set
         {
-            _data.CheckUpdatesOnStartup = value;
+            lock (_syncLock) { _data.CheckUpdatesOnStartup = value; }
             Save();
         }
     }
 
     public int DefaultCanvasWidth
     {
-        get => _data.DefaultCanvasWidth;
+        get { lock (_syncLock) return _data.DefaultCanvasWidth; }
         set
         {
-            _data.DefaultCanvasWidth = Math.Clamp(value, 1, 4096);
+            lock (_syncLock) { _data.DefaultCanvasWidth = Math.Clamp(value, 1, 4096); }
             Save();
         }
     }
 
     public int DefaultCanvasHeight
     {
-        get => _data.DefaultCanvasHeight;
+        get { lock (_syncLock) return _data.DefaultCanvasHeight; }
         set
         {
-            _data.DefaultCanvasHeight = Math.Clamp(value, 1, 4096);
+            lock (_syncLock) { _data.DefaultCanvasHeight = Math.Clamp(value, 1, 4096); }
             Save();
         }
     }
 
     public bool ShowPixelGrid
     {
-        get => _data.ShowPixelGrid;
+        get { lock (_syncLock) return _data.ShowPixelGrid; }
         set
         {
-            _data.ShowPixelGrid = value;
+            lock (_syncLock) { _data.ShowPixelGrid = value; }
             Save();
         }
     }
 
     public double PixelGridMinZoom
     {
-        get => _data.PixelGridMinZoom;
+        get { lock (_syncLock) return _data.PixelGridMinZoom; }
         set
         {
-            _data.PixelGridMinZoom = Math.Clamp(value, 1.0, 32.0);
+            lock (_syncLock)
+            {
+                _data.PixelGridMinZoom = double.IsNaN(value) || double.IsInfinity(value)
+                    ? 4.0
+                    : Math.Clamp(value, 1.0, 32.0);
+            }
             Save();
         }
     }
 
     public int TileGridWidth
     {
-        get => _data.TileGridWidth;
+        get { lock (_syncLock) return _data.TileGridWidth; }
         set
         {
-            _data.TileGridWidth = Math.Clamp(value, 1, 1024);
+            lock (_syncLock) { _data.TileGridWidth = Math.Clamp(value, 1, 1024); }
             Save();
         }
     }
 
     public int TileGridHeight
     {
-        get => _data.TileGridHeight;
+        get { lock (_syncLock) return _data.TileGridHeight; }
         set
         {
-            _data.TileGridHeight = Math.Clamp(value, 1, 1024);
+            lock (_syncLock) { _data.TileGridHeight = Math.Clamp(value, 1, 1024); }
             Save();
         }
     }
 
     public int CheckerSize
     {
-        get => _data.CheckerSize;
+        get { lock (_syncLock) return _data.CheckerSize; }
         set
         {
-            _data.CheckerSize = Math.Clamp(value, 2, 256);
+            lock (_syncLock) { _data.CheckerSize = Math.Clamp(value, 2, 256); }
             Save();
         }
     }
 
     public string ColorCheckerLight
     {
-        get => _data.ColorCheckerLight;
+        get { lock (_syncLock) return _data.ColorCheckerLight; }
         set
         {
-            if (!string.IsNullOrWhiteSpace(value))
+            if (!string.IsNullOrWhiteSpace(value) && PixelColor.TryParse(value, out _))
             {
-                _data.ColorCheckerLight = value;
+                lock (_syncLock) { _data.ColorCheckerLight = value.Trim(); }
                 Save();
             }
         }
@@ -250,12 +282,12 @@ public class AppSettingsService
 
     public string ColorCheckerDark
     {
-        get => _data.ColorCheckerDark;
+        get { lock (_syncLock) return _data.ColorCheckerDark; }
         set
         {
-            if (!string.IsNullOrWhiteSpace(value))
+            if (!string.IsNullOrWhiteSpace(value) && PixelColor.TryParse(value, out _))
             {
-                _data.ColorCheckerDark = value;
+                lock (_syncLock) { _data.ColorCheckerDark = value.Trim(); }
                 Save();
             }
         }
@@ -263,85 +295,94 @@ public class AppSettingsService
 
     public int DefaultStabilizerStrength
     {
-        get => _data.DefaultStabilizerStrength;
+        get { lock (_syncLock) return _data.DefaultStabilizerStrength; }
         set
         {
-            _data.DefaultStabilizerStrength = Math.Clamp(value, 0, 10);
+            lock (_syncLock) { _data.DefaultStabilizerStrength = Math.Clamp(value, 0, 10); }
             Save();
         }
     }
 
     public bool DefaultPixelPerfect
     {
-        get => _data.DefaultPixelPerfect;
+        get { lock (_syncLock) return _data.DefaultPixelPerfect; }
         set
         {
-            _data.DefaultPixelPerfect = value;
+            lock (_syncLock) { _data.DefaultPixelPerfect = value; }
             Save();
         }
     }
 
     public int DefaultBrushSize
     {
-        get => _data.DefaultBrushSize;
+        get { lock (_syncLock) return _data.DefaultBrushSize; }
         set
         {
-            _data.DefaultBrushSize = Math.Clamp(value, 1, 64);
+            lock (_syncLock) { _data.DefaultBrushSize = Math.Clamp(value, 1, 64); }
             Save();
         }
     }
 
     public bool AutosaveEnabled
     {
-        get => _data.AutosaveEnabled;
+        get { lock (_syncLock) return _data.AutosaveEnabled; }
         set
         {
-            _data.AutosaveEnabled = value;
+            lock (_syncLock) { _data.AutosaveEnabled = value; }
             Save();
         }
     }
 
     public int AutosaveIntervalMinutes
     {
-        get => _data.AutosaveIntervalMinutes;
+        get { lock (_syncLock) return _data.AutosaveIntervalMinutes; }
         set
         {
-            _data.AutosaveIntervalMinutes = Math.Clamp(value, 1, 60);
+            lock (_syncLock) { _data.AutosaveIntervalMinutes = Math.Clamp(value, 1, 60); }
             Save();
         }
     }
 
     public int MaxUndoSteps
     {
-        get => _data.MaxUndoSteps;
+        get { lock (_syncLock) return _data.MaxUndoSteps; }
         set
         {
-            _data.MaxUndoSteps = Math.Clamp(value, 10, 500);
+            lock (_syncLock) { _data.MaxUndoSteps = Math.Clamp(value, 10, 500); }
             Save();
         }
     }
 
     public bool PreloadMemory
     {
-        get => _data.PreloadMemory;
+        get { lock (_syncLock) return _data.PreloadMemory; }
         set
         {
-            _data.PreloadMemory = value;
+            lock (_syncLock) { _data.PreloadMemory = value; }
             Save();
         }
     }
 
     public bool HardwareAcceleration
     {
-        get => _data.HardwareAcceleration;
+        get { lock (_syncLock) return _data.HardwareAcceleration; }
         set
         {
-            _data.HardwareAcceleration = value;
+            lock (_syncLock) { _data.HardwareAcceleration = value; }
             Save();
         }
     }
 
-    public IReadOnlyList<string> RecentProjects => _data.RecentProjects.AsReadOnly();
+    public IReadOnlyList<string> RecentProjects
+    {
+        get
+        {
+            lock (_syncLock)
+            {
+                return _data.RecentProjects.ToArray();
+            }
+        }
+    }
 
     public AppSettingsService(string? customSettingsFilePath = null)
     {
@@ -366,7 +407,11 @@ public class AppSettingsService
     public void ApplySettings(AppSettingsData data)
     {
         ArgumentNullException.ThrowIfNull(data);
-        _data = data.Clone();
+        var sanitized = Sanitize(data.Clone());
+        lock (_syncLock)
+        {
+            _data = sanitized;
+        }
         Save();
     }
 
@@ -375,11 +420,14 @@ public class AppSettingsService
     /// </summary>
     public void ResetToDefaults(bool preserveRecentProjects = true)
     {
-        var recents = preserveRecentProjects ? new List<string>(_data.RecentProjects) : new List<string>();
-        _data = new AppSettingsData
+        lock (_syncLock)
         {
-            RecentProjects = recents
-        };
+            var recents = preserveRecentProjects ? new List<string>(_data.RecentProjects) : new List<string>();
+            _data = new AppSettingsData
+            {
+                RecentProjects = recents
+            };
+        }
         Save();
     }
 
@@ -388,15 +436,20 @@ public class AppSettingsService
     /// </summary>
     public void AddRecentProject(string filePath)
     {
-        if (string.IsNullOrWhiteSpace(filePath)) return;
-
-        var fullPath = Path.GetFullPath(filePath);
-        _data.RecentProjects.RemoveAll(p => string.Equals(p, fullPath, StringComparison.OrdinalIgnoreCase));
-        _data.RecentProjects.Insert(0, fullPath);
-
-        if (_data.RecentProjects.Count > 10)
+        if (!TryNormalizePath(filePath, out var fullPath))
         {
-            _data.RecentProjects.RemoveRange(10, _data.RecentProjects.Count - 10);
+            return;
+        }
+
+        lock (_syncLock)
+        {
+            _data.RecentProjects.RemoveAll(p => string.Equals(p, fullPath, StringComparison.OrdinalIgnoreCase));
+            _data.RecentProjects.Insert(0, fullPath);
+
+            if (_data.RecentProjects.Count > 10)
+            {
+                _data.RecentProjects.RemoveRange(10, _data.RecentProjects.Count - 10);
+            }
         }
 
         Save();
@@ -407,10 +460,25 @@ public class AppSettingsService
     /// </summary>
     public void RemoveRecentProject(string filePath)
     {
-        if (string.IsNullOrWhiteSpace(filePath)) return;
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
 
-        var fullPath = Path.GetFullPath(filePath);
-        if (_data.RecentProjects.RemoveAll(p => string.Equals(p, fullPath, StringComparison.OrdinalIgnoreCase)) > 0)
+        bool removed;
+        lock (_syncLock)
+        {
+            if (TryNormalizePath(filePath, out var fullPath))
+            {
+                removed = _data.RecentProjects.RemoveAll(p => string.Equals(p, fullPath, StringComparison.OrdinalIgnoreCase)) > 0;
+            }
+            else
+            {
+                removed = _data.RecentProjects.RemoveAll(p => string.Equals(p, filePath, StringComparison.OrdinalIgnoreCase)) > 0;
+            }
+        }
+
+        if (removed)
         {
             Save();
         }
@@ -421,9 +489,18 @@ public class AppSettingsService
     /// </summary>
     public void ClearRecentProjects()
     {
-        if (_data.RecentProjects.Count > 0)
+        bool hadItems;
+        lock (_syncLock)
         {
-            _data.RecentProjects.Clear();
+            hadItems = _data.RecentProjects.Count > 0;
+            if (hadItems)
+            {
+                _data.RecentProjects.Clear();
+            }
+        }
+
+        if (hadItems)
+        {
             Save();
         }
     }
@@ -433,6 +510,7 @@ public class AppSettingsService
     /// </summary>
     public void Load()
     {
+        AppSettingsData nextData = new();
         try
         {
             if (File.Exists(_settingsFilePath))
@@ -441,56 +519,145 @@ public class AppSettingsService
                 var loaded = JsonSerializer.Deserialize<AppSettingsData>(json, JsonOptions);
                 if (loaded != null)
                 {
-                    // Sanitize values in case of corrupted or out-of-range config
-                    if (loaded.DefaultCanvasWidth <= 0) loaded.DefaultCanvasWidth = 32;
-                    if (loaded.DefaultCanvasHeight <= 0) loaded.DefaultCanvasHeight = 32;
-                    if (loaded.TileGridWidth <= 0) loaded.TileGridWidth = 16;
-                    if (loaded.TileGridHeight <= 0) loaded.TileGridHeight = 16;
-                    if (loaded.CheckerSize <= 0) loaded.CheckerSize = 16;
-                    if (string.IsNullOrWhiteSpace(loaded.ColorCheckerLight)) loaded.ColorCheckerLight = "#2A2E40";
-                    if (string.IsNullOrWhiteSpace(loaded.ColorCheckerDark)) loaded.ColorCheckerDark = "#1F2332";
-                    if (loaded.PixelGridMinZoom < 1.0) loaded.PixelGridMinZoom = 4.0;
-                    if (loaded.DefaultBrushSize <= 0) loaded.DefaultBrushSize = 1;
-                    if (loaded.AutosaveIntervalMinutes <= 0) loaded.AutosaveIntervalMinutes = 5;
-                    if (loaded.MaxUndoSteps <= 0) loaded.MaxUndoSteps = 100;
-                    loaded.RecentProjects ??= [];
-
-                    _data = loaded;
-                    return;
+                    nextData = Sanitize(loaded);
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Fall back to clean defaults if corrupted
+            Trace.TraceWarning($"Failed to load settings from '{_settingsFilePath}', falling back to defaults: {ex.Message}");
+            nextData = new AppSettingsData();
         }
 
-        _data = new AppSettingsData();
+        lock (_syncLock)
+        {
+            _data = nextData;
+        }
     }
 
     /// <summary>
-    /// Performs an atomic, transactional save to disk using a temporary file.
+    /// Performs an atomic, transactional save to disk using a unique temporary file.
     /// </summary>
     public void Save()
     {
-        try
+        bool succeeded;
+        Exception? error = null;
+        string? tempPath = null;
+
+        lock (_syncLock)
         {
-            var dir = Path.GetDirectoryName(_settingsFilePath);
-            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+            try
             {
-                Directory.CreateDirectory(dir);
+                var dir = Path.GetDirectoryName(_settingsFilePath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+
+                tempPath = $"{_settingsFilePath}.{Guid.NewGuid():N}.tmp";
+                var json = JsonSerializer.Serialize(_data, JsonOptions);
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, _settingsFilePath, overwrite: true);
+                tempPath = null;
+                succeeded = true;
             }
+            catch (Exception ex)
+            {
+                if (!string.IsNullOrEmpty(tempPath) && File.Exists(tempPath))
+                {
+                    try { File.Delete(tempPath); } catch { /* Ignore cleanup errors */ }
+                }
 
-            var tempPath = _settingsFilePath + ".tmp";
-            var json = JsonSerializer.Serialize(_data, JsonOptions);
-            File.WriteAllText(tempPath, json);
-            File.Move(tempPath, _settingsFilePath, overwrite: true);
+                Trace.TraceWarning($"Failed to save settings to '{_settingsFilePath}': {ex.Message}");
+                error = ex;
+                succeeded = false;
+            }
+        }
 
+        if (succeeded)
+        {
             SettingsChanged?.Invoke(this, EventArgs.Empty);
         }
-        catch
+        else if (error != null)
         {
-            // Suppress non-critical file I/O exceptions on shutdown/portable runs
+            SaveFailed?.Invoke(this, error);
+        }
+    }
+
+    private static AppSettingsData Sanitize(AppSettingsData data)
+    {
+        var defaults = new AppSettingsData();
+
+        if (!Enum.TryParse<AppLanguage>(data.Language, true, out var lang))
+        {
+            data.Language = defaults.Language;
+        }
+        else
+        {
+            data.Language = lang.ToString();
+        }
+
+        data.DefaultCanvasWidth = data.DefaultCanvasWidth <= 0
+            ? defaults.DefaultCanvasWidth
+            : Math.Clamp(data.DefaultCanvasWidth, 1, 4096);
+        data.DefaultCanvasHeight = data.DefaultCanvasHeight <= 0
+            ? defaults.DefaultCanvasHeight
+            : Math.Clamp(data.DefaultCanvasHeight, 1, 4096);
+
+        data.PixelGridMinZoom = double.IsNaN(data.PixelGridMinZoom) || double.IsInfinity(data.PixelGridMinZoom) || data.PixelGridMinZoom < 1.0
+            ? defaults.PixelGridMinZoom
+            : Math.Clamp(data.PixelGridMinZoom, 1.0, 32.0);
+
+        data.TileGridWidth = data.TileGridWidth <= 0
+            ? defaults.TileGridWidth
+            : Math.Clamp(data.TileGridWidth, 1, 1024);
+        data.TileGridHeight = data.TileGridHeight <= 0
+            ? defaults.TileGridHeight
+            : Math.Clamp(data.TileGridHeight, 1, 1024);
+
+        data.CheckerSize = data.CheckerSize <= 0
+            ? defaults.CheckerSize
+            : Math.Clamp(data.CheckerSize, 2, 256);
+
+        data.ColorCheckerLight = PixelColor.TryParse(data.ColorCheckerLight, out _)
+            ? data.ColorCheckerLight.Trim()
+            : defaults.ColorCheckerLight;
+        data.ColorCheckerDark = PixelColor.TryParse(data.ColorCheckerDark, out _)
+            ? data.ColorCheckerDark.Trim()
+            : defaults.ColorCheckerDark;
+
+        data.DefaultStabilizerStrength = Math.Clamp(data.DefaultStabilizerStrength, 0, 10);
+        data.DefaultBrushSize = data.DefaultBrushSize <= 0
+            ? defaults.DefaultBrushSize
+            : Math.Clamp(data.DefaultBrushSize, 1, 64);
+        data.AutosaveIntervalMinutes = data.AutosaveIntervalMinutes <= 0
+            ? defaults.AutosaveIntervalMinutes
+            : Math.Clamp(data.AutosaveIntervalMinutes, 1, 60);
+        data.MaxUndoSteps = data.MaxUndoSteps <= 0
+            ? defaults.MaxUndoSteps
+            : Math.Clamp(data.MaxUndoSteps, 10, 500);
+
+        data.RecentProjects ??= [];
+        return data;
+    }
+
+    private static bool TryNormalizePath(string? filePath, out string fullPath)
+    {
+        fullPath = string.Empty;
+        if (string.IsNullOrWhiteSpace(filePath) || filePath.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            fullPath = Path.GetFullPath(filePath);
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or SecurityException)
+        {
+            Trace.TraceWarning($"Ignoring invalid recent project path '{filePath}': {ex.Message}");
+            return false;
         }
     }
 }

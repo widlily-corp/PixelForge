@@ -1,4 +1,4 @@
-using System.Text;
+using System.Buffers;
 using PixelForge.Core.Models;
 
 namespace PixelForge.Core.Services;
@@ -30,7 +30,9 @@ public static class GifEncoder
             throw new ArgumentOutOfRangeException(nameof(scale), "Scale must be >= 1.");
         }
 
-        var frameList = frames.ToList();
+        var frameList = frames as IReadOnlyList<(PixelColor[] pixels, int width, int height, int durationMs)>
+            ?? new List<(PixelColor[] pixels, int width, int height, int durationMs)>(frames);
+
         if (frameList.Count == 0)
         {
             throw new ArgumentException("At least one frame must be provided.", nameof(frames));
@@ -44,17 +46,35 @@ public static class GifEncoder
             throw new ArgumentException("Frame dimensions must be positive.", nameof(frames));
         }
 
-        int scaledWidth = baseWidth * scale;
-        int scaledHeight = baseHeight * scale;
-
-        foreach (var frame in frameList)
+        long scaledWidthLong = (long)baseWidth * scale;
+        long scaledHeightLong = (long)baseHeight * scale;
+        if (scaledWidthLong > ushort.MaxValue)
         {
+            throw new ArgumentOutOfRangeException(
+                nameof(scale),
+                $"Scaled GIF width ({scaledWidthLong}) exceeds maximum of {ushort.MaxValue}.");
+        }
+        if (scaledHeightLong > ushort.MaxValue)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(scale),
+                $"Scaled GIF height ({scaledHeightLong}) exceeds maximum of {ushort.MaxValue}.");
+        }
+
+        int scaledWidth = (int)scaledWidthLong;
+        int scaledHeight = (int)scaledHeightLong;
+        int nativePixelCount = checked(baseWidth * baseHeight);
+        int scaledPixelCount = checked(scaledWidth * scaledHeight);
+
+        for (int i = 0; i < frameList.Count; i++)
+        {
+            var frame = frameList[i];
             if (frame.width != baseWidth || frame.height != baseHeight)
             {
                 throw new ArgumentException("All animation frames must share the same canvas dimensions.", nameof(frames));
             }
 
-            if (frame.pixels == null || frame.pixels.Length != baseWidth * baseHeight)
+            if (frame.pixels == null || frame.pixels.Length != nativePixelCount)
             {
                 throw new ArgumentException("Frame pixel buffer is null or does not match frame dimensions.", nameof(frames));
             }
@@ -63,80 +83,93 @@ public static class GifEncoder
         using var memoryStream = new MemoryStream();
 
         // 1. Header: GIF89a (6 bytes)
-        byte[] header = "GIF89a"u8.ToArray();
-        memoryStream.Write(header, 0, header.Length);
+        memoryStream.Write("GIF89a"u8);
 
         // 2. Logical Screen Descriptor (7 bytes)
-        // Width (2 bytes), Height (2 bytes), Packed (1 byte), BgColorIndex (1 byte), PixelAspectRatio (1 byte)
         WriteUInt16(memoryStream, (ushort)scaledWidth);
         WriteUInt16(memoryStream, (ushort)scaledHeight);
-        // Packed: No Global Color Table (bit 7 = 0), color resolution 7 (8 bits), sort 0, size 0 => 0x70
-        memoryStream.WriteByte(0x70);
+        memoryStream.WriteByte(0x70); // No Global Color Table, 8-bit color resolution
         memoryStream.WriteByte(0x00); // Background Color Index
         memoryStream.WriteByte(0x00); // Pixel Aspect Ratio
 
         // 3. Netscape 2.0 Application Extension Block (Loop indefinitely)
-        // Introducer 0x21, Label 0xFF, Block Size 0x0B
         memoryStream.WriteByte(0x21);
         memoryStream.WriteByte(0xFF);
         memoryStream.WriteByte(0x0B);
-        byte[] netscapeId = "NETSCAPE2.0"u8.ToArray();
-        memoryStream.Write(netscapeId, 0, netscapeId.Length);
-        memoryStream.WriteByte(0x03); // Sub-block length
-        memoryStream.WriteByte(0x01); // Loop sub-block index
-        WriteUInt16(memoryStream, 0); // Loop count = 0 (infinite)
-        memoryStream.WriteByte(0x00); // Block terminator
+        memoryStream.Write("NETSCAPE2.0"u8);
+        memoryStream.WriteByte(0x03);
+        memoryStream.WriteByte(0x01);
+        WriteUInt16(memoryStream, 0);
+        memoryStream.WriteByte(0x00);
 
-        // 4. Encode each frame
-        for (int frameIdx = 0; frameIdx < frameList.Count; frameIdx++)
+        byte[] colorTableBuffer = ArrayPool<byte>.Shared.Rent(256 * 3);
+        byte[] nativeIndexedBuffer = ArrayPool<byte>.Shared.Rent(nativePixelCount);
+        byte[]? scaledIndexedBuffer = scale > 1 ? ArrayPool<byte>.Shared.Rent(scaledPixelCount) : null;
+
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            // 4. Encode each frame
+            for (int frameIdx = 0; frameIdx < frameList.Count; frameIdx++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
 
-            var frame = frameList[frameIdx];
-            var scaledPixels = ScalePixels(frame.pixels, baseWidth, baseHeight, scale);
+                var frame = frameList[frameIdx];
 
-            var (colorTable, colorTablePower, indexedPixels, transparentIndex, hasTransparency) =
-                QuantizeAndIndexFrame(scaledPixels);
+                // Quantize at native resolution before scaling palette indices
+                var (colorTablePower, colorTableLength, transparentIndex, hasTransparency) =
+                    QuantizeAndIndexFrame(frame.pixels, nativePixelCount, colorTableBuffer, nativeIndexedBuffer);
 
-            // 4.1 Graphic Control Extension (8 bytes)
-            memoryStream.WriteByte(0x21); // Extension Introducer
-            memoryStream.WriteByte(0xF9); // Graphic Control Label
-            memoryStream.WriteByte(0x04); // Block Size
+                byte[] outputIndexedBuffer;
+                if (scale > 1)
+                {
+                    ScaleIndices(nativeIndexedBuffer, baseWidth, baseHeight, scale, scaledIndexedBuffer!);
+                    outputIndexedBuffer = scaledIndexedBuffer!;
+                }
+                else
+                {
+                    outputIndexedBuffer = nativeIndexedBuffer;
+                }
 
-            // Packed Fields:
-            // Bits 4-2: Disposal Method = 2 (Restore to background color)
-            // Bit 0: Transparent Color Flag (1 if hasTransparency, 0 otherwise)
-            byte gcePacked = (byte)((2 << 2) | (hasTransparency ? 1 : 0));
-            memoryStream.WriteByte(gcePacked);
+                // 4.1 Graphic Control Extension (8 bytes)
+                memoryStream.WriteByte(0x21);
+                memoryStream.WriteByte(0xF9);
+                memoryStream.WriteByte(0x04);
 
-            // Delay time in 1/100ths of a second (centiseconds)
-            ushort delayCs = (ushort)Math.Max(1, frame.durationMs / 10);
-            WriteUInt16(memoryStream, delayCs);
+                byte gcePacked = (byte)((2 << 2) | (hasTransparency ? 1 : 0));
+                memoryStream.WriteByte(gcePacked);
 
-            // Transparent color index
-            memoryStream.WriteByte(hasTransparency ? (byte)transparentIndex : (byte)0);
-            memoryStream.WriteByte(0x00); // Block terminator
+                // Clamp delay time in 1/100ths of a second to [1, ushort.MaxValue]
+                ushort delayCs = ClampDelayCentiseconds(frame.durationMs);
+                WriteUInt16(memoryStream, delayCs);
 
-            // 4.2 Image Descriptor (10 bytes)
-            memoryStream.WriteByte(0x2C); // Image Separator
-            WriteUInt16(memoryStream, 0); // Image Left
-            WriteUInt16(memoryStream, 0); // Image Top
-            WriteUInt16(memoryStream, (ushort)scaledWidth);
-            WriteUInt16(memoryStream, (ushort)scaledHeight);
+                memoryStream.WriteByte(hasTransparency ? (byte)transparentIndex : (byte)0);
+                memoryStream.WriteByte(0x00);
 
-            // Packed Fields:
-            // Bit 7: Local Color Table Flag (1)
-            // Bit 6: Interlace Flag (0)
-            // Bit 5: Sort Flag (0)
-            // Bits 0-2: Size of Local Color Table (colorTablePower)
-            byte idPacked = (byte)(0x80 | (colorTablePower & 0x07));
-            memoryStream.WriteByte(idPacked);
+                // 4.2 Image Descriptor (10 bytes)
+                memoryStream.WriteByte(0x2C);
+                WriteUInt16(memoryStream, 0);
+                WriteUInt16(memoryStream, 0);
+                WriteUInt16(memoryStream, (ushort)scaledWidth);
+                WriteUInt16(memoryStream, (ushort)scaledHeight);
 
-            // 4.3 Local Color Table
-            memoryStream.Write(colorTable, 0, colorTable.Length);
+                byte idPacked = (byte)(0x80 | (colorTablePower & 0x07));
+                memoryStream.WriteByte(idPacked);
 
-            // 4.4 Image Data (LZW compressed)
-            WriteLzwImageData(memoryStream, indexedPixels, colorTablePower);
+                // 4.3 Local Color Table
+                memoryStream.Write(colorTableBuffer, 0, colorTableLength);
+
+                // 4.4 Image Data (LZW compressed)
+                WriteLzwImageData(memoryStream, outputIndexedBuffer, scaledPixelCount, colorTablePower);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(colorTableBuffer);
+            ArrayPool<byte>.Shared.Return(nativeIndexedBuffer);
+            if (scaledIndexedBuffer != null)
+            {
+                ArrayPool<byte>.Shared.Return(scaledIndexedBuffer);
+            }
         }
 
         // 5. GIF Trailer
@@ -148,13 +181,24 @@ public static class GifEncoder
         await outputStream.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static (byte[] colorTable, int colorTablePower, byte[] indexedPixels, int transparentIndex, bool hasTransparency)
-        QuantizeAndIndexFrame(PixelColor[] pixels)
+    internal static ushort ClampDelayCentiseconds(int durationMs)
+    {
+        if (durationMs <= 10)
+        {
+            return 1;
+        }
+
+        int centiseconds = durationMs / 10;
+        return (ushort)Math.Clamp(centiseconds, 1, ushort.MaxValue);
+    }
+
+    private static (int colorTablePower, int colorTableLength, int transparentIndex, bool hasTransparency)
+        QuantizeAndIndexFrame(PixelColor[] pixels, int pixelCount, byte[] colorTable, byte[] indexedPixels)
     {
         bool hasTransparency = false;
         var colorCounts = new Dictionary<uint, int>();
 
-        for (int i = 0; i < pixels.Length; i++)
+        for (int i = 0; i < pixelCount; i++)
         {
             var p = pixels[i];
             if (p.A < 128)
@@ -176,49 +220,53 @@ public static class GifEncoder
 
         if (colorCounts.Count <= maxOpaque)
         {
-            paletteRgbList = new List<uint>(colorCounts.Keys);
-            for (int i = 0; i < paletteRgbList.Count; i++)
+            paletteRgbList = new List<uint>(colorCounts.Count);
+            int idx = 0;
+            foreach (var key in colorCounts.Keys)
             {
-                byte index = (byte)(hasTransparency ? i + 1 : i);
-                colorToIndex[paletteRgbList[i]] = index;
+                paletteRgbList.Add(key);
+                byte index = (byte)(hasTransparency ? idx + 1 : idx);
+                colorToIndex[key] = index;
+                idx++;
             }
         }
         else
         {
-            // Popularity quantization: select top maxOpaque most frequent colors
-            paletteRgbList = colorCounts
-                .OrderByDescending(kv => kv.Value)
-                .Take(maxOpaque)
-                .Select(kv => kv.Key)
-                .ToList();
-
-            for (int i = 0; i < paletteRgbList.Count; i++)
+            // Popularity quantization without LINQ: select top maxOpaque most frequent colors
+            var sortedEntries = new List<KeyValuePair<uint, int>>(colorCounts.Count);
+            foreach (var kv in colorCounts)
             {
+                sortedEntries.Add(kv);
+            }
+            sortedEntries.Sort(static (a, b) => b.Value.CompareTo(a.Value));
+
+            paletteRgbList = new List<uint>(maxOpaque);
+            for (int i = 0; i < maxOpaque; i++)
+            {
+                uint rgb = sortedEntries[i].Key;
+                paletteRgbList.Add(rgb);
                 byte index = (byte)(hasTransparency ? i + 1 : i);
-                colorToIndex[paletteRgbList[i]] = index;
+                colorToIndex[rgb] = index;
             }
 
             // Map remaining colors to nearest neighbor by weighted Euclidean distance
-            foreach (var kv in colorCounts)
+            for (int i = maxOpaque; i < sortedEntries.Count; i++)
             {
-                if (!colorToIndex.ContainsKey(kv.Key))
+                uint color = sortedEntries[i].Key;
+                int bestDistance = int.MaxValue;
+                byte bestIndex = (byte)(hasTransparency ? 1 : 0);
+
+                for (int pIdx = 0; pIdx < paletteRgbList.Count; pIdx++)
                 {
-                    uint color = kv.Key;
-                    int bestDistance = int.MaxValue;
-                    byte bestIndex = (byte)(hasTransparency ? 1 : 0);
-
-                    for (int pIdx = 0; pIdx < paletteRgbList.Count; pIdx++)
+                    int dist = CalculateColorDistance(color, paletteRgbList[pIdx]);
+                    if (dist < bestDistance)
                     {
-                        int dist = CalculateColorDistance(color, paletteRgbList[pIdx]);
-                        if (dist < bestDistance)
-                        {
-                            bestDistance = dist;
-                            bestIndex = (byte)(hasTransparency ? pIdx + 1 : pIdx);
-                        }
+                        bestDistance = dist;
+                        bestIndex = (byte)(hasTransparency ? pIdx + 1 : pIdx);
                     }
-
-                    colorToIndex[color] = bestIndex;
                 }
+
+                colorToIndex[color] = bestIndex;
             }
         }
 
@@ -233,22 +281,18 @@ public static class GifEncoder
         }
 
         int tableCapacity = 1 << (power + 1);
-        byte[] colorTable = new byte[tableCapacity * 3];
+        int colorTableLength = tableCapacity * 3;
+        Array.Clear(colorTable, 0, colorTableLength);
 
         if (hasTransparency)
         {
-            // Entry 0 is transparent key (0, 0, 0)
-            colorTable[0] = 0;
-            colorTable[1] = 0;
-            colorTable[2] = 0;
-
             for (int i = 0; i < paletteRgbList.Count; i++)
             {
                 uint rgb = paletteRgbList[i];
                 int offset = (i + 1) * 3;
-                colorTable[offset] = (byte)((rgb >> 16) & 0xFF);     // R
-                colorTable[offset + 1] = (byte)((rgb >> 8) & 0xFF);  // G
-                colorTable[offset + 2] = (byte)(rgb & 0xFF);         // B
+                colorTable[offset] = (byte)((rgb >> 16) & 0xFF);
+                colorTable[offset + 1] = (byte)((rgb >> 8) & 0xFF);
+                colorTable[offset + 2] = (byte)(rgb & 0xFF);
             }
         }
         else
@@ -257,14 +301,13 @@ public static class GifEncoder
             {
                 uint rgb = paletteRgbList[i];
                 int offset = i * 3;
-                colorTable[offset] = (byte)((rgb >> 16) & 0xFF);     // R
-                colorTable[offset + 1] = (byte)((rgb >> 8) & 0xFF);  // G
-                colorTable[offset + 2] = (byte)(rgb & 0xFF);         // B
+                colorTable[offset] = (byte)((rgb >> 16) & 0xFF);
+                colorTable[offset + 1] = (byte)((rgb >> 8) & 0xFF);
+                colorTable[offset + 2] = (byte)(rgb & 0xFF);
             }
         }
 
-        byte[] indexedPixels = new byte[pixels.Length];
-        for (int i = 0; i < pixels.Length; i++)
+        for (int i = 0; i < pixelCount; i++)
         {
             var p = pixels[i];
             if (p.A < 128)
@@ -278,7 +321,34 @@ public static class GifEncoder
             }
         }
 
-        return (colorTable, power, indexedPixels, transparentIndex, hasTransparency);
+        return (power, colorTableLength, transparentIndex, hasTransparency);
+    }
+
+    private static void ScaleIndices(byte[] source, int width, int height, int scale, byte[] destination)
+    {
+        int scaledWidth = width * scale;
+        for (int srcY = 0; srcY < height; srcY++)
+        {
+            int srcRowOffset = srcY * width;
+            int dstBaseY = srcY * scale;
+
+            // Fill the first row of the scaled band
+            int firstDstRowOffset = dstBaseY * scaledWidth;
+            for (int srcX = 0; srcX < width; srcX++)
+            {
+                byte value = source[srcRowOffset + srcX];
+                int dstX = srcX * scale;
+                destination.AsSpan(firstDstRowOffset + dstX, scale).Fill(value);
+            }
+
+            // Duplicate the filled row for remaining scale - 1 scanlines
+            ReadOnlySpan<byte> firstRow = destination.AsSpan(firstDstRowOffset, scaledWidth);
+            for (int sy = 1; sy < scale; sy++)
+            {
+                int dstRowOffset = (dstBaseY + sy) * scaledWidth;
+                firstRow.CopyTo(destination.AsSpan(dstRowOffset, scaledWidth));
+            }
+        }
     }
 
     private static int CalculateColorDistance(uint c1, uint c2)
@@ -298,7 +368,7 @@ public static class GifEncoder
         return (dr * dr * 2) + (dg * dg * 4) + (db * db * 3);
     }
 
-    private static void WriteLzwImageData(Stream stream, byte[] indexedPixels, int colorTablePower)
+    private static void WriteLzwImageData(Stream stream, byte[] indexedPixels, int pixelCount, int colorTablePower)
     {
         int minCodeSize = Math.Max(2, colorTablePower + 1);
         stream.WriteByte((byte)minCodeSize);
@@ -313,130 +383,122 @@ public static class GifEncoder
 
         int curAccum = 0;
         int curBits = 0;
-        byte[] subBlock = new byte[255];
+        byte[] subBlock = ArrayPool<byte>.Shared.Rent(255);
         int subBlockCount = 0;
 
-        void WriteCode(int code, int bits)
+        try
         {
-            curAccum |= (code << curBits);
-            curBits += bits;
+            WriteCode(clearCode, codeSize, stream, ref curAccum, ref curBits, subBlock, ref subBlockCount);
 
-            while (curBits >= 8)
+            if (pixelCount == 0)
             {
-                subBlock[subBlockCount++] = (byte)(curAccum & 0xFF);
-                if (subBlockCount == 255)
+                WriteCode(eoiCode, codeSize, stream, ref curAccum, ref curBits, subBlock, ref subBlockCount);
+                FlushSubBlocks(stream, ref curAccum, ref curBits, subBlock, ref subBlockCount);
+                return;
+            }
+
+            var dict = new Dictionary<int, int>(4096);
+            int prefix = indexedPixels[0];
+
+            for (int i = 1; i < pixelCount; i++)
+            {
+                int k = indexedPixels[i];
+                int key = (prefix << 8) | k;
+
+                if (dict.TryGetValue(key, out int code))
                 {
-                    stream.WriteByte(255);
-                    stream.Write(subBlock, 0, 255);
-                    subBlockCount = 0;
-                }
-                curAccum >>= 8;
-                curBits -= 8;
-            }
-        }
-
-        void Flush()
-        {
-            if (curBits > 0)
-            {
-                subBlock[subBlockCount++] = (byte)(curAccum & 0xFF);
-                if (subBlockCount == 255)
-                {
-                    stream.WriteByte(255);
-                    stream.Write(subBlock, 0, 255);
-                    subBlockCount = 0;
-                }
-                curAccum = 0;
-                curBits = 0;
-            }
-
-            if (subBlockCount > 0)
-            {
-                stream.WriteByte((byte)subBlockCount);
-                stream.Write(subBlock, 0, subBlockCount);
-                subBlockCount = 0;
-            }
-
-            stream.WriteByte(0x00); // 0-length sub-block terminator
-        }
-
-        WriteCode(clearCode, codeSize);
-
-        if (indexedPixels.Length == 0)
-        {
-            WriteCode(eoiCode, codeSize);
-            Flush();
-            return;
-        }
-
-        var dict = new Dictionary<int, int>(4096);
-        int prefix = indexedPixels[0];
-
-        for (int i = 1; i < indexedPixels.Length; i++)
-        {
-            int k = indexedPixels[i];
-            int key = (prefix << 8) | k;
-
-            if (dict.TryGetValue(key, out int code))
-            {
-                prefix = code;
-            }
-            else
-            {
-                WriteCode(prefix, codeSize);
-
-                if (nextCode < 4096)
-                {
-                    dict[key] = nextCode++;
-                    if (nextCode > maxCode && codeSize < 12)
-                    {
-                        codeSize++;
-                        maxCode = (1 << codeSize) - 1;
-                    }
+                    prefix = code;
                 }
                 else
                 {
-                    WriteCode(clearCode, codeSize);
-                    dict.Clear();
-                    codeSize = minCodeSize + 1;
-                    maxCode = (1 << codeSize) - 1;
-                    nextCode = firstCode;
+                    WriteCode(prefix, codeSize, stream, ref curAccum, ref curBits, subBlock, ref subBlockCount);
+
+                    if (nextCode < 4096)
+                    {
+                        dict[key] = nextCode++;
+                        if (nextCode > maxCode && codeSize < 12)
+                        {
+                            codeSize++;
+                            maxCode = (1 << codeSize) - 1;
+                        }
+                    }
+                    else
+                    {
+                        WriteCode(clearCode, codeSize, stream, ref curAccum, ref curBits, subBlock, ref subBlockCount);
+                        dict.Clear();
+                        codeSize = minCodeSize + 1;
+                        maxCode = (1 << codeSize) - 1;
+                        nextCode = firstCode;
+                    }
+
+                    prefix = k;
                 }
-
-                prefix = k;
             }
-        }
 
-        WriteCode(prefix, codeSize);
-        WriteCode(eoiCode, codeSize);
-        Flush();
+            WriteCode(prefix, codeSize, stream, ref curAccum, ref curBits, subBlock, ref subBlockCount);
+            WriteCode(eoiCode, codeSize, stream, ref curAccum, ref curBits, subBlock, ref subBlockCount);
+            FlushSubBlocks(stream, ref curAccum, ref curBits, subBlock, ref subBlockCount);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(subBlock);
+        }
     }
 
-    private static PixelColor[] ScalePixels(PixelColor[] source, int width, int height, int scale)
+    private static void WriteCode(
+        int code,
+        int bits,
+        Stream stream,
+        ref int curAccum,
+        ref int curBits,
+        byte[] subBlock,
+        ref int subBlockCount)
     {
-        if (scale == 1)
+        curAccum |= code << curBits;
+        curBits += bits;
+
+        while (curBits >= 8)
         {
-            return source;
-        }
-
-        int scaledWidth = width * scale;
-        int scaledHeight = height * scale;
-        var result = new PixelColor[scaledWidth * scaledHeight];
-
-        for (int y = 0; y < scaledHeight; y++)
-        {
-            int srcY = y / scale;
-            int yOffset = y * scaledWidth;
-            int srcYOffset = srcY * width;
-
-            for (int x = 0; x < scaledWidth; x++)
+            subBlock[subBlockCount++] = (byte)(curAccum & 0xFF);
+            if (subBlockCount == 255)
             {
-                int srcX = x / scale;
-                result[yOffset + x] = source[srcYOffset + srcX];
+                stream.WriteByte(255);
+                stream.Write(subBlock, 0, 255);
+                subBlockCount = 0;
             }
+            curAccum >>= 8;
+            curBits -= 8;
+        }
+    }
+
+    private static void FlushSubBlocks(
+        Stream stream,
+        ref int curAccum,
+        ref int curBits,
+        byte[] subBlock,
+        ref int subBlockCount)
+    {
+        if (curBits > 0)
+        {
+            subBlock[subBlockCount++] = (byte)(curAccum & 0xFF);
+            if (subBlockCount == 255)
+            {
+                stream.WriteByte(255);
+                stream.Write(subBlock, 0, 255);
+                subBlockCount = 0;
+            }
+            curAccum = 0;
+            curBits = 0;
         }
 
-        return result;
+        if (subBlockCount > 0)
+        {
+            stream.WriteByte((byte)subBlockCount);
+            stream.Write(subBlock, 0, subBlockCount);
+            subBlockCount = 0;
+        }
+
+        stream.WriteByte(0x00); // 0-length sub-block terminator
     }
 
     private static void WriteUInt16(Stream stream, ushort value)

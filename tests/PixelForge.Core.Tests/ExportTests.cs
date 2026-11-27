@@ -132,4 +132,61 @@ public class ExportTests : IDisposable
         // Assert
         await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
     }
+
+    [Fact]
+    public async Task ExportPngAsync_WhenCancelled_PreservesExistingTargetAndCleansTempFiles()
+    {
+        // Arrange
+        var canvas = new PixelCanvas(8, 8);
+        var outputPath = Path.Combine(_tempDirectory, "existing.png");
+        byte[] sentinel = [1, 2, 3, 4];
+        await File.WriteAllBytesAsync(outputPath, sentinel);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        // Act
+        Func<Task> act = async () => await _service.ExportPngAsync(canvas, outputPath, scale: 1, cts.Token);
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        (await File.ReadAllBytesAsync(outputPath)).Should().Equal(sentinel);
+        Directory.GetFiles(_tempDirectory, "*.tmp").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ExportBmpAsync_WhenCancelled_PreservesExistingTargetAndCleansTempFiles()
+    {
+        // Arrange
+        var canvas = new PixelCanvas(8, 8);
+        var outputPath = Path.Combine(_tempDirectory, "existing.bmp");
+        byte[] sentinel = [9, 8, 7, 6];
+        await File.WriteAllBytesAsync(outputPath, sentinel);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        // Act
+        Func<Task> act = async () => await _service.ExportBmpAsync(canvas, outputPath, scale: 1, cts.Token);
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        (await File.ReadAllBytesAsync(outputPath)).Should().Equal(sentinel);
+        Directory.GetFiles(_tempDirectory, "*.tmp").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ExportPngAsync_DimensionOverflow_ThrowsOverflowException()
+    {
+        // Arrange
+        var pixels = new PixelColor[100 * 100];
+        using var ms = new MemoryStream();
+
+        // Act
+        Func<Task> act = async () => await _service.ExportPngAsync(pixels, 100, 100, ms, scale: 500);
+
+        // Assert
+        // 100 * 500 = 50000; 50000 * 50000 * 4 overflows int32
+        await act.Should().ThrowAsync<OverflowException>();
+    }
 }

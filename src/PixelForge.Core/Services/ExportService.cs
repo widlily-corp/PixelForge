@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using PixelForge.Core.Models;
@@ -10,6 +12,11 @@ namespace PixelForge.Core.Services;
 /// </summary>
 public class ExportService : IExportService
 {
+    private static readonly JsonSerializerOptions SpritesheetJsonOptions = new()
+    {
+        WriteIndented = true
+    };
+
     public Task ExportPngAsync(PixelCanvas canvas, string filePath, int scale = 1, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(canvas);
@@ -26,19 +33,18 @@ public class ExportService : IExportService
 
     public async Task ExportPngAsync(PixelColor[] pixels, int width, int height, string filePath, int scale = 1, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(pixels);
         if (string.IsNullOrWhiteSpace(filePath))
         {
             throw new ArgumentException("File path cannot be null or empty.", nameof(filePath));
         }
 
-        var directory = Path.GetDirectoryName(filePath);
-        if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
+        ValidateDimensions(width, height, scale, pixels.Length);
 
-        await using var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true);
-        await ExportPngAsync(pixels, width, height, fs, scale, cancellationToken).ConfigureAwait(false);
+        await WriteFileTransactionallyAsync(
+            filePath,
+            (fs, ct) => ExportPngAsync(pixels, width, height, fs, scale, ct),
+            cancellationToken).ConfigureAwait(false);
     }
 
     public async Task ExportPngAsync(PixelColor[] pixels, int width, int height, Stream destinationStream, int scale = 1, CancellationToken cancellationToken = default)
@@ -47,12 +53,22 @@ public class ExportService : IExportService
         ArgumentNullException.ThrowIfNull(destinationStream);
         ValidateDimensions(width, height, scale, pixels.Length);
 
-        var (scaledPixels, scaledWidth, scaledHeight) = ApplyNearestNeighborScale(pixels, width, height, scale);
-
-        using var encoded = EncodeToPngData(scaledPixels, scaledWidth, scaledHeight);
-        await using var skStream = encoded.AsStream();
-        await skStream.CopyToAsync(destinationStream, cancellationToken).ConfigureAwait(false);
-        await destinationStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+        var (scaledPixels, scaledWidth, scaledHeight, isRented) = ApplyNearestNeighborScale(pixels, width, height, scale);
+        try
+        {
+            int pixelCount = checked(scaledWidth * scaledHeight);
+            using var encoded = EncodeToPngData(scaledPixels.AsSpan(0, pixelCount), scaledWidth, scaledHeight);
+            await using var skStream = encoded.AsStream();
+            await skStream.CopyToAsync(destinationStream, cancellationToken).ConfigureAwait(false);
+            await destinationStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (isRented)
+            {
+                ArrayPool<PixelColor>.Shared.Return(scaledPixels);
+            }
+        }
     }
 
     public Task ExportBmpAsync(PixelCanvas canvas, string filePath, int scale = 1, CancellationToken cancellationToken = default)
@@ -71,19 +87,18 @@ public class ExportService : IExportService
 
     public async Task ExportBmpAsync(PixelColor[] pixels, int width, int height, string filePath, int scale = 1, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(pixels);
         if (string.IsNullOrWhiteSpace(filePath))
         {
             throw new ArgumentException("File path cannot be null or empty.", nameof(filePath));
         }
 
-        var directory = Path.GetDirectoryName(filePath);
-        if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
+        ValidateDimensions(width, height, scale, pixels.Length);
 
-        await using var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true);
-        await ExportBmpAsync(pixels, width, height, fs, scale, cancellationToken).ConfigureAwait(false);
+        await WriteFileTransactionallyAsync(
+            filePath,
+            (fs, ct) => ExportBmpAsync(pixels, width, height, fs, scale, ct),
+            cancellationToken).ConfigureAwait(false);
     }
 
     public async Task ExportBmpAsync(PixelColor[] pixels, int width, int height, Stream destinationStream, int scale = 1, CancellationToken cancellationToken = default)
@@ -92,21 +107,31 @@ public class ExportService : IExportService
         ArgumentNullException.ThrowIfNull(destinationStream);
         ValidateDimensions(width, height, scale, pixels.Length);
 
-        var (scaledPixels, scaledWidth, scaledHeight) = ApplyNearestNeighborScale(pixels, width, height, scale);
-
-        using var encoded = TryEncodeToBmpData(scaledPixels, scaledWidth, scaledHeight);
-        if (encoded != null)
+        var (scaledPixels, scaledWidth, scaledHeight, isRented) = ApplyNearestNeighborScale(pixels, width, height, scale);
+        try
         {
-            await using var skStream = encoded.AsStream();
-            await skStream.CopyToAsync(destinationStream, cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            // Fallback: standard lossless 32-bit BGRA BMP writer ensuring 100% color fidelity and compatibility
-            await WriteLosslessBmpAsync(destinationStream, scaledPixels, scaledWidth, scaledHeight, cancellationToken).ConfigureAwait(false);
-        }
+            int pixelCount = checked(scaledWidth * scaledHeight);
+            using var encoded = TryEncodeToBmpData(scaledPixels.AsSpan(0, pixelCount), scaledWidth, scaledHeight);
+            if (encoded != null)
+            {
+                await using var skStream = encoded.AsStream();
+                await skStream.CopyToAsync(destinationStream, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                // Fallback: standard lossless 32-bit BGRA BMP writer ensuring 100% color fidelity and compatibility
+                await WriteLosslessBmpAsync(destinationStream, scaledPixels, scaledWidth, scaledHeight, cancellationToken).ConfigureAwait(false);
+            }
 
-        await destinationStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+            await destinationStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (isRented)
+            {
+                ArrayPool<PixelColor>.Shared.Return(scaledPixels);
+            }
+        }
     }
 
     public async Task ExportGifAsync(PixelCanvas canvas, string filePath, int scale = 1, CancellationToken cancellationToken = default)
@@ -116,15 +141,19 @@ public class ExportService : IExportService
         {
             throw new ArgumentException("File path cannot be null or empty.", nameof(filePath));
         }
-
-        var directory = Path.GetDirectoryName(filePath);
-        if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+        if (scale <= 0)
         {
-            Directory.CreateDirectory(directory);
+            throw new ArgumentOutOfRangeException(nameof(scale), "Scale must be at least 1.");
+        }
+        if (canvas.Frames.Count == 0)
+        {
+            throw new InvalidOperationException("Canvas has no frames to export.");
         }
 
-        await using var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true);
-        await ExportGifAsync(canvas, fs, scale, cancellationToken).ConfigureAwait(false);
+        await WriteFileTransactionallyAsync(
+            filePath,
+            (fs, ct) => ExportGifAsync(canvas, fs, scale, ct),
+            cancellationToken).ConfigureAwait(false);
     }
 
     public async Task ExportGifAsync(PixelCanvas canvas, Stream destinationStream, int scale = 1, CancellationToken cancellationToken = default)
@@ -183,8 +212,6 @@ public class ExportService : IExportService
 
         int frameCount = canvas.Frames.Count;
         int scale = settings.Scale;
-        int frameWidth = canvas.Width * scale;
-        int frameHeight = canvas.Height * scale;
         int padding = settings.Padding;
         int border = settings.Border;
 
@@ -203,123 +230,156 @@ public class ExportService : IExportService
                 break;
             case SpritesheetLayoutMode.Grid:
             default:
-                if (settings.Columns > 0)
-                {
-                    columns = settings.Columns;
-                }
-                else
-                {
-                    columns = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(frameCount)));
-                }
+                columns = settings.Columns > 0
+                    ? settings.Columns
+                    : Math.Max(1, (int)Math.Ceiling(Math.Sqrt(frameCount)));
                 rows = Math.Max(1, (int)Math.Ceiling((double)frameCount / columns));
                 break;
         }
 
-        int atlasWidth = (2 * border) + (columns * frameWidth) + ((columns - 1) * padding);
-        int atlasHeight = (2 * border) + (rows * frameHeight) + ((rows - 1) * padding);
+        int frameWidth;
+        int frameHeight;
+        int atlasWidth;
+        int atlasHeight;
+        int totalAtlasPixels;
 
-        var atlasPixels = new PixelColor[atlasWidth * atlasHeight];
-
-        var frameList = new List<object>(frameCount);
-        string prefix = Path.GetFileNameWithoutExtension(imagePath);
-        if (string.IsNullOrWhiteSpace(prefix))
+        checked
         {
-            prefix = "frame";
+            frameWidth = canvas.Width * scale;
+            frameHeight = canvas.Height * scale;
+            atlasWidth = (2 * border) + (columns * frameWidth) + ((columns - 1) * padding);
+            atlasHeight = (2 * border) + (rows * frameHeight) + ((rows - 1) * padding);
+            totalAtlasPixels = atlasWidth * atlasHeight;
+            _ = totalAtlasPixels * 4;
         }
 
-        for (int i = 0; i < frameCount; i++)
+        var atlasPixels = ArrayPool<PixelColor>.Shared.Rent(totalAtlasPixels);
+        string? tmpImagePath = null;
+        string? tmpJsonPath = null;
+
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            Array.Clear(atlasPixels, 0, totalAtlasPixels);
 
-            int col = i % columns;
-            int row = i / columns;
-            int x = border + col * (frameWidth + padding);
-            int y = border + row * (frameHeight + padding);
-
-            var framePixels = canvas.GetFrameCompositePixels(i);
-
-            for (int dy = 0; dy < frameHeight; dy++)
+            var frameList = new List<object>(frameCount);
+            string prefix = Path.GetFileNameWithoutExtension(imagePath);
+            if (string.IsNullOrWhiteSpace(prefix))
             {
-                int srcY = dy / scale;
-                int srcRowOffset = srcY * canvas.Width;
-                int destRowOffset = (y + dy) * atlasWidth;
-
-                for (int dx = 0; dx < frameWidth; dx++)
-                {
-                    int srcX = dx / scale;
-                    atlasPixels[destRowOffset + (x + dx)] = framePixels[srcRowOffset + srcX];
-                }
+                prefix = "frame";
             }
 
-            frameList.Add(new
+            for (int i = 0; i < frameCount; i++)
             {
-                filename = $"{prefix}_{i}",
-                frame = new { x = x, y = y, w = frameWidth, h = frameHeight },
-                rotated = false,
-                trimmed = false,
-                spriteSourceSize = new { x = 0, y = 0, w = frameWidth, h = frameHeight },
-                sourceSize = new { w = frameWidth, h = frameHeight },
-                duration = canvas.Frames[i].DurationMs
-            });
-        }
+                cancellationToken.ThrowIfCancellationRequested();
 
-        // Save atlas image PNG
-        await ExportPngAsync(atlasPixels, atlasWidth, atlasHeight, imagePath, scale: 1, cancellationToken).ConfigureAwait(false);
+                int col = i % columns;
+                int row = i / columns;
+                int x = border + col * (frameWidth + padding);
+                int y = border + row * (frameHeight + padding);
 
-        // Optionally save Aseprite-compatible JSON metadata
-        if (!string.IsNullOrWhiteSpace(jsonPath))
-        {
-            var tagList = new List<object>(canvas.Tags.Count);
-            foreach (var tag in canvas.Tags)
-            {
-                string direction = tag.LoopMode switch
+                var framePixels = canvas.GetFrameCompositePixels(i);
+
+                for (int dy = 0; dy < frameHeight; dy++)
                 {
-                    AnimationLoopMode.Reverse => "reverse",
-                    AnimationLoopMode.PingPong => "pingpong",
-                    _ => "forward"
-                };
+                    int srcY = dy / scale;
+                    int srcRowOffset = srcY * canvas.Width;
+                    int destRowOffset = (y + dy) * atlasWidth;
 
-                tagList.Add(new
+                    for (int dx = 0; dx < frameWidth; dx++)
+                    {
+                        int srcX = dx / scale;
+                        atlasPixels[destRowOffset + (x + dx)] = framePixels[srcRowOffset + srcX];
+                    }
+                }
+
+                frameList.Add(new
                 {
-                    name = tag.Name,
-                    from = tag.FromFrame,
-                    to = tag.ToFrame,
-                    direction = direction
+                    filename = $"{prefix}_{i}",
+                    frame = new { x = x, y = y, w = frameWidth, h = frameHeight },
+                    rotated = false,
+                    trimmed = false,
+                    spriteSourceSize = new { x = 0, y = 0, w = frameWidth, h = frameHeight },
+                    sourceSize = new { w = frameWidth, h = frameHeight },
+                    duration = canvas.Frames[i].DurationMs
                 });
             }
 
-            var metadata = new
+            EnsureDirectoryExists(imagePath);
+            tmpImagePath = $"{imagePath}.{Guid.NewGuid():N}.tmp";
+
+            using (var encoded = EncodeToPngData(atlasPixels.AsSpan(0, totalAtlasPixels), atlasWidth, atlasHeight))
+            await using (var fs = new FileStream(tmpImagePath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
+            await using (var skStream = encoded.AsStream())
             {
-                frames = frameList,
-                meta = new
+                await skStream.CopyToAsync(fs, cancellationToken).ConfigureAwait(false);
+                await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            // Prepare Aseprite-compatible JSON metadata in a temp file before committing target files
+            if (!string.IsNullOrWhiteSpace(jsonPath))
+            {
+                var tagList = new List<object>(canvas.Tags.Count);
+                foreach (var tag in canvas.Tags)
                 {
-                    app = "PixelForge",
-                    version = AppVersionInfo.CurrentVersion,
-                    image = Path.GetFileName(imagePath),
-                    format = "RGBA8888",
-                    size = new { w = atlasWidth, h = atlasHeight },
-                    scale = scale.ToString(),
-                    frameTags = tagList
+                    string direction = tag.LoopMode switch
+                    {
+                        AnimationLoopMode.Reverse => "reverse",
+                        AnimationLoopMode.PingPong => "pingpong",
+                        _ => "forward"
+                    };
+
+                    tagList.Add(new
+                    {
+                        name = tag.Name,
+                        from = tag.FromFrame,
+                        to = tag.ToFrame,
+                        direction = direction
+                    });
                 }
-            };
 
-            var jsonDir = Path.GetDirectoryName(jsonPath);
-            if (!string.IsNullOrEmpty(jsonDir) && !Directory.Exists(jsonDir))
-            {
-                Directory.CreateDirectory(jsonDir);
+                var metadata = new
+                {
+                    frames = frameList,
+                    meta = new
+                    {
+                        app = "PixelForge",
+                        version = AppVersionInfo.CurrentVersion,
+                        image = Path.GetFileName(imagePath),
+                        format = "RGBA8888",
+                        size = new { w = atlasWidth, h = atlasHeight },
+                        scale = scale.ToString(),
+                        frameTags = tagList
+                    }
+                };
+
+                EnsureDirectoryExists(jsonPath);
+                tmpJsonPath = $"{jsonPath}.{Guid.NewGuid():N}.tmp";
+
+                await using (var fs = new FileStream(tmpJsonPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
+                {
+                    await JsonSerializer.SerializeAsync(fs, metadata, SpritesheetJsonOptions, cancellationToken).ConfigureAwait(false);
+                    await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
+                }
             }
 
-            var jsonOptions = new JsonSerializerOptions
-            {
-                WriteIndented = true
-            };
+            File.Move(tmpImagePath, imagePath, overwrite: true);
+            tmpImagePath = null;
 
-            var tmpJsonPath = jsonPath + ".tmp";
-            await using (var fs = new FileStream(tmpJsonPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
+            if (tmpJsonPath != null && !string.IsNullOrWhiteSpace(jsonPath))
             {
-                await JsonSerializer.SerializeAsync(fs, metadata, jsonOptions, cancellationToken).ConfigureAwait(false);
+                File.Move(tmpJsonPath, jsonPath, overwrite: true);
+                tmpJsonPath = null;
             }
-            File.Move(tmpJsonPath, jsonPath, overwrite: true);
+        }
+        catch
+        {
+            CleanupTempFile(tmpImagePath);
+            CleanupTempFile(tmpJsonPath);
+            throw;
+        }
+        finally
+        {
+            ArrayPool<PixelColor>.Shared.Return(atlasPixels);
         }
     }
 
@@ -364,11 +424,59 @@ public class ExportService : IExportService
         }
     }
 
-    private static SKData EncodeToPngData(PixelColor[] scaledPixels, int scaledWidth, int scaledHeight)
+    private static async Task WriteFileTransactionallyAsync(
+        string filePath,
+        Func<Stream, CancellationToken, Task> writeAction,
+        CancellationToken cancellationToken)
+    {
+        EnsureDirectoryExists(filePath);
+        string tempPath = $"{filePath}.{Guid.NewGuid():N}.tmp";
+
+        try
+        {
+            await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
+            {
+                await writeAction(fs, cancellationToken).ConfigureAwait(false);
+                await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            File.Move(tempPath, filePath, overwrite: true);
+        }
+        catch
+        {
+            CleanupTempFile(tempPath);
+            throw;
+        }
+    }
+
+    private static void EnsureDirectoryExists(string filePath)
+    {
+        var directory = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+    }
+
+    private static void CleanupTempFile(string? tempPath)
+    {
+        if (!string.IsNullOrEmpty(tempPath) && File.Exists(tempPath))
+        {
+            try
+            {
+                File.Delete(tempPath);
+            }
+            catch
+            {
+                // Ignore cleanup errors
+            }
+        }
+    }
+
+    private static SKData EncodeToPngData(ReadOnlySpan<PixelColor> pixels, int scaledWidth, int scaledHeight)
     {
         var info = new SKImageInfo(scaledWidth, scaledHeight, SKColorType.Rgba8888, SKAlphaType.Unpremul);
-        ReadOnlySpan<PixelColor> pixelSpan = scaledPixels.AsSpan();
-        ReadOnlySpan<byte> byteSpan = MemoryMarshal.AsBytes(pixelSpan);
+        ReadOnlySpan<byte> byteSpan = MemoryMarshal.AsBytes(pixels);
 
         using var data = SKData.CreateCopy(byteSpan);
         using var image = SKImage.FromPixels(info, data);
@@ -386,11 +494,10 @@ public class ExportService : IExportService
         return encoded;
     }
 
-    private static SKData? TryEncodeToBmpData(PixelColor[] scaledPixels, int scaledWidth, int scaledHeight)
+    private static SKData? TryEncodeToBmpData(ReadOnlySpan<PixelColor> pixels, int scaledWidth, int scaledHeight)
     {
         var info = new SKImageInfo(scaledWidth, scaledHeight, SKColorType.Rgba8888, SKAlphaType.Unpremul);
-        ReadOnlySpan<PixelColor> pixelSpan = scaledPixels.AsSpan();
-        ReadOnlySpan<byte> byteSpan = MemoryMarshal.AsBytes(pixelSpan);
+        ReadOnlySpan<byte> byteSpan = MemoryMarshal.AsBytes(pixels);
 
         using var data = SKData.CreateCopy(byteSpan);
         using var image = SKImage.FromPixels(info, data);
@@ -409,17 +516,25 @@ public class ExportService : IExportService
         }
     }
 
-    private static (PixelColor[] Pixels, int Width, int Height) ApplyNearestNeighborScale(
+    private static (PixelColor[] Pixels, int Width, int Height, bool IsRented) ApplyNearestNeighborScale(
         PixelColor[] source, int width, int height, int scale)
     {
         if (scale == 1)
         {
-            return (source, width, height);
+            return (source, width, height, false);
         }
 
-        int scaledWidth = width * scale;
-        int scaledHeight = height * scale;
-        var scaledPixels = new PixelColor[scaledWidth * scaledHeight];
+        int scaledWidth;
+        int scaledHeight;
+        int totalScaledPixels;
+        checked
+        {
+            scaledWidth = width * scale;
+            scaledHeight = height * scale;
+            totalScaledPixels = scaledWidth * scaledHeight;
+        }
+
+        var scaledPixels = ArrayPool<PixelColor>.Shared.Rent(totalScaledPixels);
 
         for (int y = 0; y < scaledHeight; y++)
         {
@@ -434,54 +549,88 @@ public class ExportService : IExportService
             }
         }
 
-        return (scaledPixels, scaledWidth, scaledHeight);
+        return (scaledPixels, scaledWidth, scaledHeight, true);
     }
 
     private static async Task WriteLosslessBmpAsync(
         Stream destination, PixelColor[] pixels, int width, int height, CancellationToken cancellationToken)
     {
         const int bytesPerPixel = 4;
-        int rowBytes = width * bytesPerPixel;
-        int imageSize = rowBytes * height;
         const int fileHeaderSize = 14;
         const int infoHeaderSize = 40;
-        int fileSize = fileHeaderSize + infoHeaderSize + imageSize;
+        const int totalHeaderSize = fileHeaderSize + infoHeaderSize;
 
-        byte[] header = new byte[fileHeaderSize + infoHeaderSize];
+        int rowBytes;
+        int imageSize;
+        int fileSize;
+        checked
+        {
+            rowBytes = width * bytesPerPixel;
+            imageSize = rowBytes * height;
+            fileSize = totalHeaderSize + imageSize;
+        }
+
+        byte[] header = ArrayPool<byte>.Shared.Rent(totalHeaderSize);
+        byte[] rowBuffer = ArrayPool<byte>.Shared.Rent(rowBytes);
+
+        try
+        {
+            WriteBmpHeader(header.AsSpan(0, totalHeaderSize), fileSize, totalHeaderSize, infoHeaderSize, width, height, imageSize);
+            await destination.WriteAsync(header.AsMemory(0, totalHeaderSize), cancellationToken).ConfigureAwait(false);
+
+            // Standard BMP rows are bottom-up
+            for (int y = height - 1; y >= 0; y--)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                FillBmpRow(pixels, width, y, rowBuffer);
+                await destination.WriteAsync(rowBuffer.AsMemory(0, rowBytes), cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rowBuffer);
+            ArrayPool<byte>.Shared.Return(header);
+        }
+    }
+
+    private static void WriteBmpHeader(
+        Span<byte> header,
+        int fileSize,
+        int pixelDataOffset,
+        int infoHeaderSize,
+        int width,
+        int height,
+        int imageSize)
+    {
+        header.Clear();
 
         // BITMAPFILEHEADER
         header[0] = 0x42; // 'B'
         header[1] = 0x4D; // 'M'
-        BitConverter.GetBytes(fileSize).CopyTo(header, 2);
-        BitConverter.GetBytes(fileHeaderSize + infoHeaderSize).CopyTo(header, 10);
+        BinaryPrimitives.WriteInt32LittleEndian(header.Slice(2, 4), fileSize);
+        BinaryPrimitives.WriteInt32LittleEndian(header.Slice(10, 4), pixelDataOffset);
 
         // BITMAPINFOHEADER
-        BitConverter.GetBytes(infoHeaderSize).CopyTo(header, 14);
-        BitConverter.GetBytes(width).CopyTo(header, 18);
-        BitConverter.GetBytes(height).CopyTo(header, 22); // positive = bottom-up
-        BitConverter.GetBytes((short)1).CopyTo(header, 26); // Planes
-        BitConverter.GetBytes((short)32).CopyTo(header, 28); // Bits per pixel (BGRA)
-        BitConverter.GetBytes(0).CopyTo(header, 30); // BI_RGB (uncompressed)
-        BitConverter.GetBytes(imageSize).CopyTo(header, 34);
+        BinaryPrimitives.WriteInt32LittleEndian(header.Slice(14, 4), infoHeaderSize);
+        BinaryPrimitives.WriteInt32LittleEndian(header.Slice(18, 4), width);
+        BinaryPrimitives.WriteInt32LittleEndian(header.Slice(22, 4), height); // positive = bottom-up
+        BinaryPrimitives.WriteInt16LittleEndian(header.Slice(26, 2), 1); // Planes
+        BinaryPrimitives.WriteInt16LittleEndian(header.Slice(28, 2), 32); // Bits per pixel (BGRA)
+        BinaryPrimitives.WriteInt32LittleEndian(header.Slice(30, 4), 0); // BI_RGB (uncompressed)
+        BinaryPrimitives.WriteInt32LittleEndian(header.Slice(34, 4), imageSize);
+    }
 
-        await destination.WriteAsync(header.AsMemory(0, header.Length), cancellationToken).ConfigureAwait(false);
-
-        // Standard BMP rows are bottom-up
-        byte[] rowBuffer = new byte[rowBytes];
-        for (int y = height - 1; y >= 0; y--)
+    private static void FillBmpRow(PixelColor[] pixels, int width, int rowY, byte[] rowBuffer)
+    {
+        int srcRowOffset = rowY * width;
+        for (int x = 0; x < width; x++)
         {
-            int srcRowOffset = y * width;
-            for (int x = 0; x < width; x++)
-            {
-                var color = pixels[srcRowOffset + x];
-                int offset = x * 4;
-                rowBuffer[offset] = color.B;
-                rowBuffer[offset + 1] = color.G;
-                rowBuffer[offset + 2] = color.R;
-                rowBuffer[offset + 3] = color.A;
-            }
-
-            await destination.WriteAsync(rowBuffer.AsMemory(0, rowBytes), cancellationToken).ConfigureAwait(false);
+            var color = pixels[srcRowOffset + x];
+            int offset = x * 4;
+            rowBuffer[offset] = color.B;
+            rowBuffer[offset + 1] = color.G;
+            rowBuffer[offset + 2] = color.R;
+            rowBuffer[offset + 3] = color.A;
         }
     }
 
@@ -502,9 +651,18 @@ public class ExportService : IExportService
             throw new ArgumentOutOfRangeException(nameof(scale), "Scale must be at least 1.");
         }
 
-        if (pixelCount != width * height)
+        long expectedPixelsLong = (long)width * height;
+        if (expectedPixelsLong > int.MaxValue || pixelCount != (int)expectedPixelsLong)
         {
-            throw new ArgumentException($"Pixel count ({pixelCount}) does not match dimensions ({width}x{height} = {width * height}).");
+            throw new ArgumentException($"Pixel count ({pixelCount}) does not match dimensions ({width}x{height} = {expectedPixelsLong}).");
+        }
+
+        checked
+        {
+            int scaledWidth = width * scale;
+            int scaledHeight = height * scale;
+            int scaledPixels = scaledWidth * scaledHeight;
+            _ = scaledPixels * 4;
         }
     }
 }

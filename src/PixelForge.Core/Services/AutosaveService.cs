@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using PixelForge.Core.Models;
 
 namespace PixelForge.Core.Services;
@@ -11,6 +12,7 @@ public class AutosaveService : IAutosaveService
 
     private readonly IProjectService _projectService;
     private readonly SemaphoreSlim _saveLock = new(1, 1);
+    private readonly object _lifecycleLock = new();
 
     private Func<Project?>? _projectProvider;
     private CancellationTokenSource? _cts;
@@ -19,7 +21,16 @@ public class AutosaveService : IAutosaveService
 
     public string AutosaveFilePath { get; }
 
-    public bool IsRunning => _timerTask != null && !_timerTask.IsCompleted;
+    public bool IsRunning
+    {
+        get
+        {
+            lock (_lifecycleLock)
+            {
+                return _timerTask != null && !_timerTask.IsCompleted;
+            }
+        }
+    }
 
     public bool HasEmergencyCopy => File.Exists(AutosaveFilePath);
 
@@ -43,51 +54,60 @@ public class AutosaveService : IAutosaveService
 
     public void Start(Func<Project?> projectProvider, TimeSpan? interval = null)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(projectProvider);
 
-        Stop();
-
-        _projectProvider = projectProvider;
         var period = interval ?? DefaultInterval;
         if (period <= TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(interval), "Interval must be greater than zero.");
         }
 
-        _cts = new CancellationTokenSource();
-        _timerTask = RunPeriodicLoopAsync(period, _cts.Token);
+        CancellationTokenSource? previousCts;
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+
+            previousCts = _cts;
+            var cts = new CancellationTokenSource();
+            _projectProvider = projectProvider;
+            _cts = cts;
+            _timerTask = RunPeriodicLoopAsync(period, cts);
+        }
+
+        CancelSafe(previousCts);
     }
 
     public void Stop()
     {
-        if (_cts != null)
+        CancellationTokenSource? ctsToCancel;
+        lock (_lifecycleLock)
         {
-            _cts.Cancel();
-            try
-            {
-                _timerTask?.Wait(TimeSpan.FromSeconds(2));
-            }
-            catch (AggregateException) { /* Expected when cancelled */ }
-            catch (OperationCanceledException) { /* Expected */ }
-
-            _cts.Dispose();
+            ctsToCancel = _cts;
             _cts = null;
             _timerTask = null;
+            _projectProvider = null;
         }
 
-        _projectProvider = null;
+        CancelSafe(ctsToCancel);
     }
 
     public async Task TriggerSaveAsync(CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+        }
+
         await SaveSnapshotAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<Project?> LoadEmergencyCopyAsync(CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+        }
+
         if (!HasEmergencyCopy)
         {
             return null;
@@ -98,7 +118,11 @@ public class AutosaveService : IAutosaveService
 
     public void DeleteEmergencyCopy()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        lock (_lifecycleLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+        }
+
         if (File.Exists(AutosaveFilePath))
         {
             try
@@ -112,42 +136,60 @@ public class AutosaveService : IAutosaveService
         }
     }
 
-    private async Task RunPeriodicLoopAsync(TimeSpan interval, CancellationToken cancellationToken)
+    private async Task RunPeriodicLoopAsync(TimeSpan interval, CancellationTokenSource cts)
     {
-        using var timer = new PeriodicTimer(interval);
-        while (!cancellationToken.IsCancellationRequested)
+        CancellationToken cancellationToken = cts.Token;
+        try
         {
-            try
+            using var timer = new PeriodicTimer(interval);
+            while (!cancellationToken.IsCancellationRequested)
             {
-                if (!await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+                try
+                {
+                    if (!await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+                    {
+                        break;
+                    }
+
+                    await SaveSnapshotAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     break;
                 }
-
-                await SaveSnapshotAsync(cancellationToken).ConfigureAwait(false);
+                catch (Exception ex)
+                {
+                    AutosaveFailed?.Invoke(this, ex);
+                }
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                AutosaveFailed?.Invoke(this, ex);
-            }
+        }
+        finally
+        {
+            cts.Dispose();
         }
     }
 
     private async Task SaveSnapshotAsync(CancellationToken cancellationToken)
     {
-        if (_projectProvider == null)
+        Func<Project?>? provider;
+        lock (_lifecycleLock)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+            provider = _projectProvider;
+        }
+
+        if (provider == null)
         {
             return;
         }
 
-        Project? project = null;
+        Project? project;
         try
         {
-            project = _projectProvider();
+            project = provider();
         }
         catch (Exception ex)
         {
@@ -160,9 +202,21 @@ public class AutosaveService : IAutosaveService
             return;
         }
 
-        bool entered = await _saveLock.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+        bool entered;
+        try
+        {
+            entered = await _saveLock.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
         if (!entered)
         {
+            var timeoutEx = new TimeoutException("Timed out waiting for the autosave lock.");
+            Trace.TraceWarning(timeoutEx.Message);
+            AutosaveFailed?.Invoke(this, timeoutEx);
             return;
         }
 
@@ -181,34 +235,94 @@ public class AutosaveService : IAutosaveService
         }
         finally
         {
-            _saveLock.Release();
+            try
+            {
+                _saveLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignore if disposed concurrently
+            }
+        }
+    }
+
+    private static void CancelSafe(CancellationTokenSource? cts)
+    {
+        if (cts == null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Loop already completed and disposed the CTS
         }
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        CancellationTokenSource? ctsToCancel;
+        lock (_lifecycleLock)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            ctsToCancel = _cts;
+            _cts = null;
+            _timerTask = null;
+            _projectProvider = null;
         }
 
-        _disposed = true;
-        Stop();
+        CancelSafe(ctsToCancel);
         _saveLock.Dispose();
         GC.SuppressFinalize(this);
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed)
+        CancellationTokenSource? ctsToCancel;
+        Task? taskToAwait;
+        lock (_lifecycleLock)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            ctsToCancel = _cts;
+            taskToAwait = _timerTask;
+            _cts = null;
+            _timerTask = null;
+            _projectProvider = null;
         }
 
-        _disposed = true;
-        Stop();
+        CancelSafe(ctsToCancel);
+
+        if (taskToAwait != null)
+        {
+            try
+            {
+                await taskToAwait.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected when cancelled
+            }
+            catch (Exception ex)
+            {
+                Trace.TraceWarning($"Autosave background loop faulted during disposal: {ex.Message}");
+            }
+        }
+
         _saveLock.Dispose();
         GC.SuppressFinalize(this);
-        await Task.CompletedTask;
     }
 }

@@ -30,7 +30,7 @@ public class ProjectService : IProjectService
             Directory.CreateDirectory(directory);
         }
 
-        string tempPath = filePath + ".tmp";
+        string tempPath = $"{filePath}.{Guid.NewGuid():N}.tmp";
         try
         {
             await using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true))
@@ -110,13 +110,18 @@ public class ProjectService : IProjectService
             throw new InvalidDataException("Project must contain at least one layer.");
         }
 
-        int expectedByteCount = project.Width * project.Height * 4;
+        int expectedByteCount = checked(project.Width * project.Height * 4);
         for (int i = 0; i < project.Layers.Count; i++)
         {
             var layer = project.Layers[i];
             if (layer == null)
             {
                 throw new InvalidDataException($"Layer at index {i} is null.");
+            }
+
+            if (layer.Name == null)
+            {
+                throw new InvalidDataException($"Layer at index {i} has a null name.");
             }
 
             if (layer.Pixels == null || layer.Pixels.Length == 0)

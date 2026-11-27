@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 
 namespace PixelForge.Core.Localization;
 
@@ -19,7 +20,8 @@ public class LocalizationService : INotifyPropertyChanged
 {
     public static LocalizationService Instance { get; } = new();
 
-    private AppLanguage _currentLanguage = AppLanguage.Russian;
+    private readonly object _languageLock = new();
+    private volatile AppLanguage _currentLanguage = AppLanguage.Russian;
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public event EventHandler<AppLanguage>? LanguageChanged;
@@ -29,9 +31,18 @@ public class LocalizationService : INotifyPropertyChanged
         get => _currentLanguage;
         set
         {
-            if (_currentLanguage != value)
+            bool changed = false;
+            lock (_languageLock)
             {
-                _currentLanguage = value;
+                if (_currentLanguage != value)
+                {
+                    _currentLanguage = value;
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
                 OnPropertyChanged(string.Empty);
                 OnPropertyChanged("Item[]");
                 LanguageChanged?.Invoke(this, value);
@@ -54,7 +65,8 @@ public class LocalizationService : INotifyPropertyChanged
     {
         if (string.IsNullOrEmpty(key)) return string.Empty;
 
-        var dict = _currentLanguage == AppLanguage.Russian ? StringsRu : StringsEn;
+        AppLanguage language = _currentLanguage;
+        var dict = language == AppLanguage.Russian ? StringsRu : StringsEn;
         if (dict.TryGetValue(key, out var val))
         {
             return val;
@@ -75,12 +87,18 @@ public class LocalizationService : INotifyPropertyChanged
     public string Format(string key, params object[] args)
     {
         var template = Get(key);
+        if (args == null || args.Length == 0)
+        {
+            return template;
+        }
+
         try
         {
             return string.Format(template, args);
         }
-        catch
+        catch (FormatException ex)
         {
+            Trace.TraceWarning($"Localization format failed for key '{key}' with template '{template}': {ex.Message}");
             return template;
         }
     }
@@ -92,7 +110,16 @@ public class LocalizationService : INotifyPropertyChanged
 
     public void ToggleLanguage()
     {
-        CurrentLanguage = _currentLanguage == AppLanguage.Russian ? AppLanguage.English : AppLanguage.Russian;
+        AppLanguage nextLanguage;
+        lock (_languageLock)
+        {
+            nextLanguage = _currentLanguage == AppLanguage.Russian ? AppLanguage.English : AppLanguage.Russian;
+            _currentLanguage = nextLanguage;
+        }
+
+        OnPropertyChanged(string.Empty);
+        OnPropertyChanged("Item[]");
+        LanguageChanged?.Invoke(this, nextLanguage);
     }
 
     protected virtual void OnPropertyChanged(string propertyName)
@@ -734,7 +761,67 @@ public class LocalizationService : INotifyPropertyChanged
         ["Dither_Dots75"] = "Точки 75%",
         ["Dither_HorizontalLines"] = "Горизонтальные линии",
         ["Dither_VerticalLines"] = "Вертикальные линии",
-        ["Dither_DiagonalLines"] = "Диагональные линии"
+        ["Dither_DiagonalLines"] = "Диагональные линии",
+
+        // Reference Overlay & Panels
+        ["Ref_Overlay"] = "Референс-изображение",
+        ["Timeline_FrameLabel"] = "Кадр {0}",
+        ["Timeline_Empty"] = "Нет кадров",
+        ["Layers_Empty"] = "Нет слоёв",
+        ["Palette_Empty"] = "Палитра пуста",
+
+        // Splash Completion
+        ["Splash_StageFinish"] = "Финализация запуска",
+        ["Splash_StageFinishDetail"] = "Подготовка главного окна студии...",
+        ["Splash_Ready"] = "Готово",
+        ["Splash_ReadyDetail"] = "Все подсистемы инициализированы.",
+
+        // File Dialogs & Prompts
+        ["Dialog_OpenProject"] = "Открыть проект",
+        ["Dialog_SaveProject"] = "Сохранить проект",
+        ["Dialog_ExportPng"] = "Экспорт в PNG",
+        ["Dialog_ExportBmp"] = "Экспорт в BMP",
+        ["Dialog_ExportGif"] = "Экспорт в GIF",
+        ["Dialog_ExportSpritesheet"] = "Экспорт спрайт-листа",
+        ["Dialog_ExportPngSequence"] = "Экспорт PNG-секвенции",
+        ["Dialog_OpenImage"] = "Открыть изображение",
+        ["Dialog_UnsavedTitle"] = "Несохранённые изменения",
+        ["Dialog_UnsavedMessage"] = "В проекте есть несохранённые изменения. Сохранить перед продолжением?",
+        ["Dialog_Save"] = "Сохранить",
+        ["Dialog_DontSave"] = "Не сохранять",
+        ["Dialog_Cancel"] = "Отмена",
+
+        // Errors & Status
+        ["Error_OperationFailed"] = "Операция завершилась с ошибкой: {0}",
+        ["Error_InvalidHex"] = "Некорректный HEX-цвет",
+        ["Error_InvalidDimensions"] = "Некорректные размеры",
+        ["Status_Busy"] = "Выполняется...",
+
+        // Extended Hotkeys
+        ["Hotkey_MiddleClick"] = "СКМ",
+        ["Hotkey_MouseWheel"] = "Колесо",
+        ["Hotkey_Transform"] = "Трансформация",
+        ["Hotkey_TransformDesc"] = "Свободная трансформация выделения (Ctrl+T)",
+        ["Hotkey_FlipV"] = "Отразить по вертикали",
+        ["Hotkey_FlipVDesc"] = "Отразить слой или выделение по вертикали (V)",
+        ["Hotkey_FlipH"] = "Отразить по горизонтали",
+        ["Hotkey_FlipHDesc"] = "Отразить слой или выделение по горизонтали (H)",
+
+        // Settings Navigation
+        ["Settings_NavDisplay"] = "Экран и тема",
+        ["Settings_NavCanvas"] = "Холст и сетка",
+        ["Settings_NavTools"] = "Инструменты",
+        ["Settings_NavShortcuts"] = "Горячие клавиши",
+        ["Settings_NavUpdates"] = "Обновления",
+        ["Settings_NavAbout"] = "О программе",
+
+        // Gradient Presets
+        ["GradientPreset_Fire"] = "Огонь",
+        ["GradientPreset_Ocean"] = "Океан",
+        ["GradientPreset_Neon"] = "Неон",
+        ["GradientPreset_Gold"] = "Золото",
+        ["GradientPreset_Forest"] = "Лес",
+        ["GradientPreset_Sunset"] = "Закат"
     };
 
     // ==========================================
@@ -1371,6 +1458,66 @@ public class LocalizationService : INotifyPropertyChanged
         ["Dither_Dots75"] = "Dense Dots 75%",
         ["Dither_HorizontalLines"] = "Horizontal Lines",
         ["Dither_VerticalLines"] = "Vertical Lines",
-        ["Dither_DiagonalLines"] = "Diagonal Lines"
+        ["Dither_DiagonalLines"] = "Diagonal Lines",
+
+        // Reference Overlay & Panels
+        ["Ref_Overlay"] = "Reference Overlay",
+        ["Timeline_FrameLabel"] = "Frame {0}",
+        ["Timeline_Empty"] = "No frames",
+        ["Layers_Empty"] = "No layers",
+        ["Palette_Empty"] = "Palette is empty",
+
+        // Splash Completion
+        ["Splash_StageFinish"] = "Finalizing Startup",
+        ["Splash_StageFinishDetail"] = "Preparing main studio window...",
+        ["Splash_Ready"] = "Ready",
+        ["Splash_ReadyDetail"] = "All subsystems initialized.",
+
+        // File Dialogs & Prompts
+        ["Dialog_OpenProject"] = "Open Project",
+        ["Dialog_SaveProject"] = "Save Project",
+        ["Dialog_ExportPng"] = "Export to PNG",
+        ["Dialog_ExportBmp"] = "Export to BMP",
+        ["Dialog_ExportGif"] = "Export to GIF",
+        ["Dialog_ExportSpritesheet"] = "Export Spritesheet",
+        ["Dialog_ExportPngSequence"] = "Export PNG Sequence",
+        ["Dialog_OpenImage"] = "Open Image",
+        ["Dialog_UnsavedTitle"] = "Unsaved Changes",
+        ["Dialog_UnsavedMessage"] = "Project has unsaved changes. Save before continuing?",
+        ["Dialog_Save"] = "Save",
+        ["Dialog_DontSave"] = "Don't Save",
+        ["Dialog_Cancel"] = "Cancel",
+
+        // Errors & Status
+        ["Error_OperationFailed"] = "Operation failed: {0}",
+        ["Error_InvalidHex"] = "Invalid HEX color",
+        ["Error_InvalidDimensions"] = "Invalid dimensions",
+        ["Status_Busy"] = "Working...",
+
+        // Extended Hotkeys
+        ["Hotkey_MiddleClick"] = "MMB",
+        ["Hotkey_MouseWheel"] = "Wheel",
+        ["Hotkey_Transform"] = "Transform",
+        ["Hotkey_TransformDesc"] = "Free transform selection (Ctrl+T)",
+        ["Hotkey_FlipV"] = "Flip Vertical",
+        ["Hotkey_FlipVDesc"] = "Flip layer or selection vertically (V)",
+        ["Hotkey_FlipH"] = "Flip Horizontal",
+        ["Hotkey_FlipHDesc"] = "Flip layer or selection horizontally (H)",
+
+        // Settings Navigation
+        ["Settings_NavDisplay"] = "Display & Theme",
+        ["Settings_NavCanvas"] = "Canvas & Grid",
+        ["Settings_NavTools"] = "Tools",
+        ["Settings_NavShortcuts"] = "Shortcuts",
+        ["Settings_NavUpdates"] = "Updates",
+        ["Settings_NavAbout"] = "About",
+
+        // Gradient Presets
+        ["GradientPreset_Fire"] = "Fire",
+        ["GradientPreset_Ocean"] = "Ocean",
+        ["GradientPreset_Neon"] = "Neon",
+        ["GradientPreset_Gold"] = "Gold",
+        ["GradientPreset_Forest"] = "Forest",
+        ["GradientPreset_Sunset"] = "Sunset"
     };
 }

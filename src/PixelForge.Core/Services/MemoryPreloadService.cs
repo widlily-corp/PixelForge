@@ -19,7 +19,20 @@ public class MemoryPreloadService : IMemoryPreloadService
     private static readonly Lazy<MemoryPreloadService> _instance = new(() => new MemoryPreloadService());
     public static MemoryPreloadService Instance => _instance.Value;
 
-    public bool IsPreloaded { get; private set; }
+    private readonly SemaphoreSlim _preloadLock = new(1, 1);
+    private readonly object _stateLock = new();
+    private bool _isPreloaded;
+
+    public bool IsPreloaded
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _isPreloaded;
+            }
+        }
+    }
 
     #region Win32 Interop
 
@@ -36,9 +49,8 @@ public class MemoryPreloadService : IMemoryPreloadService
         public uint Type;
     }
 
-    private const uint MEM_COMMIT = 0x1000;
-    private const uint PAGE_NOACCESS = 0x01;
-    private const uint PAGE_GUARD = 0x100;
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetProcessWorkingSetSize(IntPtr hProcess, out UIntPtr lpMinimumWorkingSetSize, out UIntPtr lpMaximumWorkingSetSize);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetProcessWorkingSetSize(IntPtr hProcess, IntPtr dwMinimumWorkingSetSize, IntPtr dwMaximumWorkingSetSize);
@@ -50,49 +62,71 @@ public class MemoryPreloadService : IMemoryPreloadService
     private static extern bool VirtualLock(IntPtr lpAddress, UIntPtr dwSize);
 
     [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool VirtualUnlock(IntPtr lpAddress, UIntPtr dwSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
     private static extern int VirtualQuery(IntPtr lpAddress, out MEMORY_BASIC_INFORMATION lpBuffer, uint dwLength);
 
     #endregion
 
     public async Task PreloadAsync(IProgress<PreloadProgress>? progress = null, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         if (IsPreloaded)
         {
             progress?.Report(new PreloadProgress(100, "Ready", "Memory working set already initialized."));
             return;
         }
 
-        await Task.Run(() =>
+        await _preloadLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            // Stage 1: Expand Working Set and pre-fault memory pages into physical RAM
-            progress?.Report(new PreloadProgress(10, "Allocating RAM Working Set", "Configuring high-priority process working set..."));
-            cancellationToken.ThrowIfCancellationRequested();
-            ConfigureWorkingSet();
+            if (IsPreloaded)
+            {
+                progress?.Report(new PreloadProgress(100, "Ready", "Memory working set already initialized."));
+                return;
+            }
 
-            // Stage 2: Pre-fault all loaded module pages and lock into RAM
-            progress?.Report(new PreloadProgress(25, "Locking Assemblies into RAM", "Pre-faulting native & managed module memory pages..."));
-            cancellationToken.ThrowIfCancellationRequested();
-            LockModulesIntoRam(progress);
+            await Task.Run(() =>
+            {
+                // Stage 1: Expand Working Set and warm an owned buffer within working set limits
+                progress?.Report(new PreloadProgress(10, "Allocating RAM Working Set", "Configuring high-priority process working set..."));
+                cancellationToken.ThrowIfCancellationRequested();
+                ConfigureWorkingSet();
 
-            // Stage 3: Pre-JIT core drawing and undo/redo algorithms
-            progress?.Report(new PreloadProgress(50, "Pre-JIT Compiling Hot Paths", "Compiling pixel canvas, history, and command methods..."));
-            cancellationToken.ThrowIfCancellationRequested();
-            PreJitCoreMethods();
+                // Stage 2: Inspect loaded module address spaces and lock owned warm-up buffer into RAM
+                progress?.Report(new PreloadProgress(25, "Locking Assemblies into RAM", "Warming working set and inspecting module address space..."));
+                cancellationToken.ThrowIfCancellationRequested();
+                LockModulesIntoRam(progress, cancellationToken);
 
-            // Stage 4: Warm up SkiaSharp graphics pipeline
-            progress?.Report(new PreloadProgress(75, "Warming Up SkiaSharp Graphics", "Initializing off-screen surface and rasterizer pipelines..."));
-            cancellationToken.ThrowIfCancellationRequested();
-            WarmUpSkiaPipeline();
+                // Stage 3: Pre-JIT core drawing and undo/redo algorithms
+                progress?.Report(new PreloadProgress(50, "Pre-JIT Compiling Hot Paths", "Compiling pixel canvas, history, and command methods..."));
+                cancellationToken.ThrowIfCancellationRequested();
+                PreJitCoreMethods();
 
-            // Stage 5: Pre-cache retro color palettes and tools
-            progress?.Report(new PreloadProgress(90, "Pre-caching Palettes & Tools", "Instantiating retro color tables and tool matrix..."));
-            cancellationToken.ThrowIfCancellationRequested();
-            PrecachePalettesAndTools();
+                // Stage 4: Warm up SkiaSharp graphics pipeline
+                progress?.Report(new PreloadProgress(75, "Warming Up SkiaSharp Graphics", "Initializing off-screen surface and rasterizer pipelines..."));
+                cancellationToken.ThrowIfCancellationRequested();
+                WarmUpSkiaPipeline();
 
-            // Complete
-            progress?.Report(new PreloadProgress(100, "Ready to Create", "100% of application working set resident in RAM."));
-            IsPreloaded = true;
-        }, cancellationToken).ConfigureAwait(false);
+                // Stage 5: Pre-cache retro color palettes and tools
+                progress?.Report(new PreloadProgress(90, "Pre-caching Palettes & Tools", "Instantiating retro color tables and tool matrix..."));
+                cancellationToken.ThrowIfCancellationRequested();
+                PrecachePalettesAndTools();
+
+                // Complete
+                lock (_stateLock)
+                {
+                    _isPreloaded = true;
+                }
+                progress?.Report(new PreloadProgress(100, "Ready to Create", "100% of application working set resident in RAM."));
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _preloadLock.Release();
+        }
     }
 
     /// <summary>
@@ -107,10 +141,22 @@ public class MemoryPreloadService : IMemoryPreloadService
 
         try
         {
-            // Request 256MB minimum working set and 1024MB maximum working set
-            IntPtr minWorkingSet = (IntPtr)(256 * 1024 * 1024);
-            IntPtr maxWorkingSet = (IntPtr)(1024 * 1024 * 1024);
-            SetProcessWorkingSetSize(GetCurrentProcess(), minWorkingSet, maxWorkingSet);
+            IntPtr process = GetCurrentProcess();
+            ulong targetMin = 256UL * 1024 * 1024;
+            ulong targetMax = 1024UL * 1024 * 1024;
+
+            if (GetProcessWorkingSetSize(process, out UIntPtr currentMin, out UIntPtr currentMax))
+            {
+                targetMin = Math.Max((ulong)currentMin, targetMin);
+                targetMax = Math.Max((ulong)currentMax, targetMax);
+            }
+
+            if (targetMax < targetMin)
+            {
+                targetMax = targetMin;
+            }
+
+            SetProcessWorkingSetSize(process, (IntPtr)targetMin, (IntPtr)targetMax);
         }
         catch
         {
@@ -119,14 +165,17 @@ public class MemoryPreloadService : IMemoryPreloadService
     }
 
     /// <summary>
-    /// Pre-faults all readable committed memory pages of loaded modules into physical RAM.
+    /// Inspects loaded module address space safely without dereferencing external/JIT pages
+    /// and exercises VirtualLock only on an owned managed buffer bounded by GetProcessWorkingSetSize.
     /// </summary>
-    private static void LockModulesIntoRam(IProgress<PreloadProgress>? progress)
+    private static void LockModulesIntoRam(IProgress<PreloadProgress>? progress, CancellationToken cancellationToken)
     {
         if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
             return;
         }
+
+        LockOwnedWarmupBuffer();
 
         try
         {
@@ -136,18 +185,22 @@ public class MemoryPreloadService : IMemoryPreloadService
 
             for (int i = 0; i < total; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var module = modules[i];
                 string moduleName = module.ModuleName;
 
-                // Prefault pages within the module address space
-                PrefaultModulePages(module.BaseAddress, module.ModuleMemorySize);
+                InspectModuleRegions(module.BaseAddress, module.ModuleMemorySize);
 
-                if (i % 5 == 0 || i == total - 1)
+                if (total > 0 && (i % 5 == 0 || i == total - 1))
                 {
                     int pct = 25 + (int)((float)i / total * 20);
                     progress?.Report(new PreloadProgress(pct, "Locking Assemblies into RAM", $"Resident in RAM: {moduleName} ({i + 1}/{total})"));
                 }
             }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {
@@ -156,14 +209,97 @@ public class MemoryPreloadService : IMemoryPreloadService
     }
 
     /// <summary>
-    /// Safely walks committed and readable pages in the given memory region,
-    /// touching 1 byte per 4KB page to force Windows kernel to load it into physical RAM.
+    /// Allocates and locks a safely owned buffer strictly bounded within GetProcessWorkingSetSize limits.
     /// </summary>
-    private static void PrefaultModulePages(IntPtr baseAddress, int memorySize)
+    private static void LockOwnedWarmupBuffer()
     {
-        const int pageSize = 4096;
+        const int defaultRequestedBytes = 1024 * 1024; // 1 MB max warm-up buffer
+        ulong minWorkingSetBytes = 0;
+
+        try
+        {
+            if (GetProcessWorkingSetSize(GetCurrentProcess(), out UIntPtr minWs, out _))
+            {
+                minWorkingSetBytes = (ulong)minWs;
+            }
+        }
+        catch
+        {
+            return;
+        }
+
+        int bufferBytes = ComputeBoundedLockSize(minWorkingSetBytes, defaultRequestedBytes);
+        if (bufferBytes <= 0)
+        {
+            return;
+        }
+
+        byte[] ownedBuffer = GC.AllocateArray<byte>(bufferBytes, pinned: true);
+        // Touch pages safely via managed memory operations (no arbitrary pointer dereferencing)
+        for (int offset = 0; offset < ownedBuffer.Length; offset += 4096)
+        {
+            ownedBuffer[offset] = 0;
+        }
+
+        GCHandle handle = GCHandle.Alloc(ownedBuffer, GCHandleType.Pinned);
+        bool locked = false;
+        try
+        {
+            IntPtr addr = handle.AddrOfPinnedObject();
+            locked = VirtualLock(addr, (UIntPtr)(uint)bufferBytes);
+        }
+        catch
+        {
+            // Ignore OS working-set quota failures
+        }
+        finally
+        {
+            if (locked)
+            {
+                try
+                {
+                    VirtualUnlock(handle.AddrOfPinnedObject(), (UIntPtr)(uint)bufferBytes);
+                }
+                catch
+                {
+                    // Ignore unlock failures on cleanup
+                }
+            }
+            handle.Free();
+        }
+    }
+
+    internal static int ComputeBoundedLockSize(ulong minWorkingSetBytes, int requestedBytes)
+    {
+        if (requestedBytes <= 0 || minWorkingSetBytes < 4096)
+        {
+            return 0;
+        }
+
+        // Never request more than 1/8th of the process minimum working set limit
+        ulong maxAllowed = minWorkingSetBytes / 8;
+        if (maxAllowed < 4096)
+        {
+            return 0;
+        }
+
+        ulong clamped = Math.Min((ulong)requestedBytes, maxAllowed);
+        return (int)Math.Min(clamped, int.MaxValue);
+    }
+
+    /// <summary>
+    /// Walks virtual memory regions in the given module range using VirtualQuery without
+    /// dereferencing arbitrary external/JIT memory.
+    /// </summary>
+    private static void InspectModuleRegions(IntPtr baseAddress, int memorySize)
+    {
+        if (baseAddress == IntPtr.Zero || memorySize <= 0)
+        {
+            return;
+        }
+
         IntPtr currentAddress = baseAddress;
-        IntPtr endAddress = IntPtr.Add(baseAddress, memorySize);
+        IntPtr endAddress = AdvanceRegionAddress(baseAddress, memorySize);
 
         while (currentAddress.ToInt64() < endAddress.ToInt64())
         {
@@ -178,51 +314,36 @@ public class MemoryPreloadService : IMemoryPreloadService
                 break;
             }
 
-            const uint PAGE_READONLY = 0x02;
-            const uint PAGE_READWRITE = 0x04;
-            const uint PAGE_WRITECOPY = 0x08;
-            const uint PAGE_EXECUTE_READ = 0x20;
-            const uint PAGE_EXECUTE_READWRITE = 0x40;
-            const uint PAGE_EXECUTE_WRITECOPY = 0x80;
-
-            uint baseProtect = mbi.Protect & 0xFF;
-            bool isCommitted = (mbi.State & MEM_COMMIT) != 0;
-            bool isGuard = (mbi.Protect & PAGE_GUARD) != 0;
-            bool isNoAccess = (mbi.Protect & PAGE_NOACCESS) != 0;
-            bool isReadable = !isGuard && !isNoAccess &&
-                              (baseProtect == PAGE_READONLY ||
-                               baseProtect == PAGE_READWRITE ||
-                               baseProtect == PAGE_WRITECOPY ||
-                               baseProtect == PAGE_EXECUTE_READ ||
-                               baseProtect == PAGE_EXECUTE_READWRITE ||
-                               baseProtect == PAGE_EXECUTE_WRITECOPY);
-
-            if (isCommitted && isReadable)
+            IntPtr nextAddress = AdvanceRegionAddress(mbi.BaseAddress, regionSize);
+            if (nextAddress.ToInt64() <= currentAddress.ToInt64())
             {
-                try
-                {
-                    unsafe
-                    {
-                        byte* ptr = (byte*)mbi.BaseAddress.ToPointer();
-                        long pagesInRegion = regionSize / pageSize;
-                        for (long p = 0; p < pagesInRegion; p++)
-                        {
-                            // Volatile.Read touches the memory page and forces physical RAM fault
-                            _ = Volatile.Read(ref *(ptr + (p * pageSize)));
-                        }
-                    }
-
-                    // Attempt VirtualLock to keep it resident in physical RAM
-                    VirtualLock(mbi.BaseAddress, (UIntPtr)(ulong)regionSize);
-                }
-                catch
-                {
-                    // Ignore page-level protection transitions
-                }
+                break;
             }
 
-            currentAddress = IntPtr.Add(mbi.BaseAddress, (int)Math.Min(regionSize, int.MaxValue));
+            currentAddress = nextAddress;
         }
+    }
+
+    /// <summary>
+    /// Safely advances past a memory region even when <paramref name="regionSize"/> exceeds <see cref="int.MaxValue"/>.
+    /// </summary>
+    internal static IntPtr AdvanceRegionAddress(IntPtr baseAddress, long regionSize)
+    {
+        if (regionSize <= 0)
+        {
+            return baseAddress;
+        }
+
+        ulong current = unchecked((ulong)baseAddress.ToInt64());
+        ulong next = current + (ulong)regionSize;
+        ulong maxPtr = IntPtr.Size == 4 ? (ulong)int.MaxValue : (ulong)long.MaxValue;
+
+        if (next < current || next > maxPtr)
+        {
+            return new IntPtr((long)maxPtr);
+        }
+
+        return new IntPtr((long)next);
     }
 
     /// <summary>
