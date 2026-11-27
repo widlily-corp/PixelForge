@@ -54,6 +54,8 @@ public class ThemeStylingTests
         "TextSecondaryColor",
         "TextMutedColor",
         "TextBadgeColor",
+        "TextOnAccentColor",
+        "TextOnAccentMutedColor",
         "AccentPrimaryColor",
         "AccentPrimaryHoverColor",
         "AccentSecondaryColor",
@@ -61,8 +63,18 @@ public class ThemeStylingTests
         "AccentDangerColor",
         "AccentWarningColor",
         "AccentGlowColor",
+        "DangerAccentColor",
+        "InfoAccentColor",
+        "WarmAccentColor",
+        "ChannelRedColor",
+        "ChannelGreenColor",
+        "ChannelBlueColor",
+        "TimelineCellBgColor",
+        "TimelineEmptyTextColor",
         "CheckerLightColor",
-        "CheckerDarkColor"
+        "CheckerDarkColor",
+        "CheckerboardLightColor",
+        "CheckerboardDarkColor"
     ];
 
     private static readonly string[] RequiredSemanticBrushKeys =
@@ -81,6 +93,8 @@ public class ThemeStylingTests
         "TextSecondaryBrush",
         "TextMutedBrush",
         "TextBadgeBrush",
+        "TextOnAccentBrush",
+        "TextOnAccentMutedBrush",
         "AccentPrimaryBrush",
         "AccentPrimaryHoverBrush",
         "AccentSecondaryBrush",
@@ -88,8 +102,18 @@ public class ThemeStylingTests
         "AccentDangerBrush",
         "AccentWarningBrush",
         "AccentGlowBrush",
+        "DangerAccentBrush",
+        "InfoAccentBrush",
+        "WarmAccentBrush",
+        "ChannelRedBrush",
+        "ChannelGreenBrush",
+        "ChannelBlueBrush",
+        "TimelineCellBgBrush",
+        "TimelineEmptyTextBrush",
         "CheckerLightBrush",
-        "CheckerDarkBrush"
+        "CheckerDarkBrush",
+        "CheckerboardLightBrush",
+        "CheckerboardDarkBrush"
     ];
 
     [Theory]
@@ -180,15 +204,85 @@ public class ThemeStylingTests
         var lightColors = lightDoc.Root!.Elements(AvaloniaNs + "Color")
             .ToDictionary(e => e.Attribute(XNs + "Key")!.Value, e => e.Value.Trim());
 
-        // Dark theme: TextPrimary on SurfaceCard & SurfaceBase > 10:1
+        // Dark theme: TextPrimary, TextSecondary, TextMuted, TextOnAccent, DangerAccent, TimelineEmptyText
         ContrastRatio(darkColors["TextPrimaryColor"], darkColors["SurfaceCardColor"]).Should().BeGreaterThan(7.0);
         ContrastRatio(darkColors["TextSecondaryColor"], darkColors["SurfaceCardColor"]).Should().BeGreaterThan(4.5);
         ContrastRatio(darkColors["TextMutedColor"], darkColors["SurfaceCardColor"]).Should().BeGreaterThan(3.0);
+        ContrastRatio(darkColors["TextOnAccentColor"], darkColors["AccentPrimaryColor"]).Should().BeGreaterThan(4.5);
+        ContrastRatio(darkColors["DangerAccentColor"], darkColors["SurfaceCardColor"]).Should().BeGreaterThan(4.5);
+        ContrastRatio(darkColors["TimelineEmptyTextColor"], darkColors["TimelineCellBgColor"]).Should().BeGreaterThan(4.5);
 
-        // Light theme: TextPrimary on SurfaceCard & SurfaceBase > 10:1
+        // Light theme: TextPrimary, TextSecondary, TextMuted, TextOnAccent, DangerAccent, TimelineEmptyText
         ContrastRatio(lightColors["TextPrimaryColor"], lightColors["SurfaceCardColor"]).Should().BeGreaterThan(7.0);
         ContrastRatio(lightColors["TextSecondaryColor"], lightColors["SurfaceCardColor"]).Should().BeGreaterThan(4.5);
-        ContrastRatio(lightColors["TextMutedColor"], lightColors["SurfaceCardColor"]).Should().BeGreaterThan(3.5);
+        ContrastRatio(lightColors["TextMutedColor"], lightColors["SurfaceCardColor"]).Should().BeGreaterThan(4.5);
+        ContrastRatio(lightColors["TextOnAccentColor"], lightColors["AccentPrimaryColor"]).Should().BeGreaterThan(4.5);
+        ContrastRatio(lightColors["DangerAccentColor"], lightColors["SurfaceCardColor"]).Should().BeGreaterThan(4.5);
+        ContrastRatio(lightColors["TimelineEmptyTextColor"], lightColors["TimelineCellBgColor"]).Should().BeGreaterThan(4.5);
+    }
+
+    [Fact]
+    public void ThemeDictionaries_HaveExactTokenParity()
+    {
+        var darkDoc = LoadAxaml("src/PixelForge.App/Styles/DarkTheme.axaml");
+        var lightDoc = LoadAxaml("src/PixelForge.App/Styles/LightTheme.axaml");
+
+        var darkColors = darkDoc.Root!.Elements(AvaloniaNs + "Color")
+            .Select(e => e.Attribute(XNs + "Key")!.Value)
+            .OrderBy(k => k)
+            .ToList();
+        var lightColors = lightDoc.Root!.Elements(AvaloniaNs + "Color")
+            .Select(e => e.Attribute(XNs + "Key")!.Value)
+            .OrderBy(k => k)
+            .ToList();
+
+        darkColors.Should().BeEquivalentTo(lightColors);
+
+        var darkBrushes = darkDoc.Root!.Elements(AvaloniaNs + "SolidColorBrush")
+            .Select(e => e.Attribute(XNs + "Key")!.Value)
+            .OrderBy(k => k)
+            .ToList();
+        var lightBrushes = lightDoc.Root!.Elements(AvaloniaNs + "SolidColorBrush")
+            .Select(e => e.Attribute(XNs + "Key")!.Value)
+            .OrderBy(k => k)
+            .ToList();
+
+        darkBrushes.Should().BeEquivalentTo(lightBrushes);
+    }
+
+    [Fact]
+    public void IconsDictionary_ContainsRequiredSettingsAndLegacyIcons()
+    {
+        var doc = LoadAxaml("src/PixelForge.App/Styles/Icons.axaml");
+        var icons = doc.Root!.Elements(AvaloniaNs + "StreamGeometry")
+            .Where(e => e.Attribute(XNs + "Key") != null)
+            .ToDictionary(e => e.Attribute(XNs + "Key")!.Value, e => e.Value.Trim());
+
+        string[] requiredIcons =
+        [
+            "IconSettingsDisplay",
+            "IconSettingsCanvas",
+            "IconSettingsTools",
+            "IconSettingsShortcuts",
+            "IconSettingsUpdates",
+            "IconSettingsAbout",
+            "IconSettingsGeneral",
+            "IconSettingsAutosave",
+            "IconSettingsPerformance",
+            "IconClose",
+            "IconPencil",
+            "IconEraser",
+            "IconFill",
+            "IconEyedropper",
+            "IconTransform",
+            "IconSettings"
+        ];
+
+        foreach (var key in requiredIcons)
+        {
+            icons.Should().ContainKey(key);
+            icons[key].Should().NotBeNullOrWhiteSpace();
+        }
     }
 
     [Fact]

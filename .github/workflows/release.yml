@@ -36,7 +36,16 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          $version = if ($tag -and $tag.StartsWith("v")) { $tag.Substring(1) } else { "0.1.0" }
+          $version = $null
+          if ($tag -and $tag.StartsWith("v")) {
+              $version = $tag.Substring(1)
+          } elseif (Test-Path "Directory.Build.props") {
+              [xml]$propsXml = Get-Content "Directory.Build.props"
+              $version = $propsXml.Project.PropertyGroup.Version.Trim()
+          }
+          if (-not $version) {
+              $version = "0.1.0"
+          }
           Write-Host "Publishing PixelForge Release v$version..."
 
           # 1. Clean previous release notes, keep only current
@@ -59,55 +68,72 @@ jobs:
             -p:AssemblyVersion=$version `
             -p:FileVersion=$version `
             -o $stagingDir
+          if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
           # 3. Clean PDBs and XML docs
           Get-ChildItem -Path $stagingDir -Include *.pdb,*.xml -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force
 
-          # 4. Compile Inno Setup installer
-          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue)?.Source
-          if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
-          if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
+          # 4. Locate or install Inno Setup compiler (ISCC.exe)
+          $iscc = @(
+              (Get-Command iscc -ErrorAction SilentlyContinue)?.Source,
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe",
+              "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+
+          if (-not $iscc) {
+              Write-Host "ISCC.exe not found; installing Inno Setup via Chocolatey..."
+              choco install innosetup -y --no-progress
+              $iscc = @(
+                  (Get-Command iscc -ErrorAction SilentlyContinue)?.Source,
+                  "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+                  "C:\Program Files\Inno Setup 6\ISCC.exe",
+                  "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+              ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          }
+          if (-not $iscc -or -not (Test-Path $iscc)) {
+              throw "Inno Setup compiler (ISCC.exe) could not be found or installed."
+          }
 
           $absStaging = [System.IO.Path]::GetFullPath($stagingDir)
           $absOutput = [System.IO.Path]::GetFullPath("publish/win-x64")
 
           & "$iscc" /Qp "/DAppVersion=$version" "/DSourceDir=$absStaging" "/DOutputDir=$absOutput" installer/PixelForge.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
           Remove-Item -Path $stagingDir -Recurse -Force
 
-          # 5. Compute SHA-256 and generate latest.json manifest
+          # 5. Compute SHA-256, installer size, and generate latest.json manifest (matching UpdateManifest)
           $setupExe = "publish/win-x64/PixelForge_${version}_x64-setup.exe"
-          $setupHash = (Get-FileHash -Path $setupExe -Algorithm SHA256).Hash.ToLower()
-          $timestamp = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+          if (-not (Test-Path $setupExe)) { throw "Expected installer '$setupExe' was not generated." }
+
+          $setupHash = (Get-FileHash -Path $setupExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $installerSizeMb = [Math]::Round((Get-Item $setupExe).Length / 1MB, 2)
+          $timestamp = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
 
           $notes = "PixelForge v$version update released."
           if (Test-Path "RELEASE_NOTES_v$version.md") {
-              $notes = Get-Content -Path "RELEASE_NOTES_v$version.md" -Raw
+              $notes = (Get-Content -Path "RELEASE_NOTES_v$version.md" -Raw).Trim()
           } elseif (Test-Path "RELEASE_NOTES.md") {
-              $notes = Get-Content -Path "RELEASE_NOTES.md" -Raw
+              $notes = (Get-Content -Path "RELEASE_NOTES.md" -Raw).Trim()
           }
 
           $manifest = [ordered]@{
-              version   = $version
-              notes     = $notes
-              pub_date  = $timestamp
-              platforms = [ordered]@{
-                  "windows-x86_64" = [ordered]@{
-                      url       = "https://github.com/widlily-corp/PixelForge/releases/download/v$version/PixelForge_${version}_x64-setup.exe"
-                      signature = ""
-                  }
-                  "windows-x86_64-setup" = [ordered]@{
-                      url       = "https://github.com/widlily-corp/PixelForge/releases/download/v$version/PixelForge_${version}_x64-setup.exe"
-                      signature = ""
-                  }
-              }
-              sha256    = $setupHash
-              downloadUrl = "https://github.com/widlily-corp/PixelForge/releases/download/v$version/PixelForge_${version}_x64-setup.exe"
-          } | ConvertTo-Json -Depth 5
+              version         = $version
+              releaseNotes    = $notes
+              downloadUrl     = "https://github.com/widlily-corp/PixelForge/releases/download/v$version/PixelForge_${version}_x64-setup.exe"
+              sha256          = $setupHash
+              installerSizeMb = $installerSizeMb
+              releaseDate     = $timestamp
+              pub_date        = $timestamp
+          } | ConvertTo-Json -Depth 4
 
-          Set-Content -Path "publish/win-x64/latest.json" -Value $manifest -Encoding UTF8
-          Write-Host "Generated latest.json manifest."
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText([System.IO.Path]::GetFullPath("publish/win-x64/latest.json"), $manifest, $utf8NoBom)
+          [System.IO.File]::WriteAllText([System.IO.Path]::GetFullPath("latest.json"), $manifest, $utf8NoBom)
+          Write-Host "Generated latest.json manifest (SHA256: $setupHash, Size: $installerSizeMb MB)."
 
-          # Output body to GitHub step output
+          # Output version and body to GitHub step output
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           $delimiter = [System.Guid]::NewGuid().ToString()
           "body<<$delimiter" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           $notes | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -125,8 +151,35 @@ jobs:
           files: |
             publish/win-x64/PixelForge_*_x64-setup.exe
             publish/win-x64/latest.json
-          name: PixelForge ${{ github.ref_name }}
+          name: PixelForge v${{ steps.prep_release.outputs.version }}
           body: ${{ steps.prep_release.outputs.body }}
           generate_release_notes: true
           draft: false
           prerelease: false
+
+      - name: Sync Root latest.json to main
+        shell: pwsh
+        run: |
+          $version = "${{ steps.prep_release.outputs.version }}"
+          $manifestPath = [System.IO.Path]::GetFullPath("publish/win-x64/latest.json")
+          $manifestContent = [System.IO.File]::ReadAllText($manifestPath, [System.Text.Encoding]::UTF8)
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git fetch origin main
+          git checkout -B main origin/main
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText([System.IO.Path]::GetFullPath("latest.json"), $manifestContent, $utf8NoBom)
+
+          $diff = git status --porcelain latest.json
+          if ($diff) {
+              git add latest.json
+              git commit -m "chore(release): sync latest.json for v$version [skip ci]"
+              git push origin main
+              if ($LASTEXITCODE -ne 0) {
+                  Write-Host "::warning::Could not push root latest.json to main (branch protection or diverged history). Release asset latest.json is still attached."
+              }
+          } else {
+              Write-Host "Root latest.json on main is already up to date."
+          }

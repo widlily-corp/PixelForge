@@ -30,9 +30,10 @@ autosave/
 *.log
 
 # Internal & environment files
-.agents*
-*agent*
+/agents/
+.agents/
 AGENTS*
+.superpowers/
 
 # OS-specific
 Thumbs.db

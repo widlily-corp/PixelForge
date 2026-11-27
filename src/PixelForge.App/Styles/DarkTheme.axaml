@@ -18,6 +18,8 @@
     <Color x:Key="TextSecondaryColor">#94A3B8</Color>
     <Color x:Key="TextMutedColor">#78889E</Color>
     <Color x:Key="TextBadgeColor">#CBD5E1</Color>
+    <Color x:Key="TextOnAccentColor">#0A0E17</Color>
+    <Color x:Key="TextOnAccentMutedColor">#400A0E17</Color>
 
     <Color x:Key="AccentPrimaryColor">#00D2FF</Color>
     <Color x:Key="AccentPrimaryHoverColor">#38BDF8</Color>
@@ -26,9 +28,21 @@
     <Color x:Key="AccentDangerColor">#EF4444</Color>
     <Color x:Key="AccentWarningColor">#F59E0B</Color>
     <Color x:Key="AccentGlowColor">#3300D2FF</Color>
+    <Color x:Key="DangerAccentColor">#FF5A5A</Color>
+    <Color x:Key="InfoAccentColor">#60A5FA</Color>
+    <Color x:Key="WarmAccentColor">#EA580C</Color>
+
+    <Color x:Key="ChannelRedColor">#F87171</Color>
+    <Color x:Key="ChannelGreenColor">#34D399</Color>
+    <Color x:Key="ChannelBlueColor">#60A5FA</Color>
+
+    <Color x:Key="TimelineCellBgColor">#18181A</Color>
+    <Color x:Key="TimelineEmptyTextColor">#94A3B8</Color>
 
     <Color x:Key="CheckerLightColor">#2A2E40</Color>
     <Color x:Key="CheckerDarkColor">#1F2332</Color>
+    <Color x:Key="CheckerboardLightColor">#2A2E40</Color>
+    <Color x:Key="CheckerboardDarkColor">#1F2332</Color>
 
     <!-- SolidColorBrushes -->
     <SolidColorBrush x:Key="SurfaceBaseBrush" Color="{StaticResource SurfaceBaseColor}" />
@@ -47,6 +61,8 @@
     <SolidColorBrush x:Key="TextSecondaryBrush" Color="{StaticResource TextSecondaryColor}" />
     <SolidColorBrush x:Key="TextMutedBrush" Color="{StaticResource TextMutedColor}" />
     <SolidColorBrush x:Key="TextBadgeBrush" Color="{StaticResource TextBadgeColor}" />
+    <SolidColorBrush x:Key="TextOnAccentBrush" Color="{StaticResource TextOnAccentColor}" />
+    <SolidColorBrush x:Key="TextOnAccentMutedBrush" Color="{StaticResource TextOnAccentMutedColor}" />
 
     <SolidColorBrush x:Key="AccentPrimaryBrush" Color="{StaticResource AccentPrimaryColor}" />
     <SolidColorBrush x:Key="AccentPrimaryHoverBrush" Color="{StaticResource AccentPrimaryHoverColor}" />
@@ -55,8 +71,20 @@
     <SolidColorBrush x:Key="AccentDangerBrush" Color="{StaticResource AccentDangerColor}" />
     <SolidColorBrush x:Key="AccentWarningBrush" Color="{StaticResource AccentWarningColor}" />
     <SolidColorBrush x:Key="AccentGlowBrush" Color="{StaticResource AccentGlowColor}" />
+    <SolidColorBrush x:Key="DangerAccentBrush" Color="{StaticResource DangerAccentColor}" />
+    <SolidColorBrush x:Key="InfoAccentBrush" Color="{StaticResource InfoAccentColor}" />
+    <SolidColorBrush x:Key="WarmAccentBrush" Color="{StaticResource WarmAccentColor}" />
+
+    <SolidColorBrush x:Key="ChannelRedBrush" Color="{StaticResource ChannelRedColor}" />
+    <SolidColorBrush x:Key="ChannelGreenBrush" Color="{StaticResource ChannelGreenColor}" />
+    <SolidColorBrush x:Key="ChannelBlueBrush" Color="{StaticResource ChannelBlueColor}" />
+
+    <SolidColorBrush x:Key="TimelineCellBgBrush" Color="{StaticResource TimelineCellBgColor}" />
+    <SolidColorBrush x:Key="TimelineEmptyTextBrush" Color="{StaticResource TimelineEmptyTextColor}" />
 
     <SolidColorBrush x:Key="CheckerLightBrush" Color="{StaticResource CheckerLightColor}" />
     <SolidColorBrush x:Key="CheckerDarkBrush" Color="{StaticResource CheckerDarkColor}" />
+    <SolidColorBrush x:Key="CheckerboardLightBrush" Color="{StaticResource CheckerboardLightColor}" />
+    <SolidColorBrush x:Key="CheckerboardDarkBrush" Color="{StaticResource CheckerboardDarkColor}" />
 
 </ResourceDictionary>

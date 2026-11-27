@@ -1,7 +1,9 @@
 {
-    "version":  "0.3.0",
-    "releaseNotes":  "PixelForge v0.3.0: Free Transform Tool with direct manipulation handles, 0-360 rotation, nearest-neighbor and RotSprite resampling, aspect ratio lock (Shift), 15-degree snap (Ctrl), and transactional undo/redo.",
-    "downloadUrl":  "https://github.com/widlily-corp/PixelForge/releases/download/v0.3.0/PixelForge_0.3.0_x64-setup.exe",
-    "installerSizeMb":  35.67,
-    "pub_date":  "2026-11-14T02:46:57Z"
+    "version": "0.3.0",
+    "releaseNotes": "PixelForge v0.3.0: Free Transform Tool with direct manipulation handles, 0-360 rotation, nearest-neighbor and RotSprite resampling, aspect ratio lock (Shift), 15-degree snap (Ctrl), and transactional undo/redo.",
+    "downloadUrl": "https://github.com/widlily-corp/PixelForge/releases/download/v0.3.0/PixelForge_0.3.0_x64-setup.exe",
+    "sha256": "488969b42d9494616e81aab1358f470f90a2f413581faa7f6f1d3e58e5819774",
+    "installerSizeMb": 35.67,
+    "releaseDate": "2026-11-14T02:46:57Z",
+    "pub_date": "2026-11-14T02:46:57Z"
 }
