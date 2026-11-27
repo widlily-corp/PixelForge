@@ -299,6 +299,83 @@ public class ColorWheelControl : Control
         return new Point(x, y);
     }
 
+    /// <summary>
+    /// Determines which interactive region of the wheel (SV square, Hue ring, or None) contains the specified point.
+    /// </summary>
+    public static WheelDragMode HitTestRegion(Point point, Rect bounds)
+    {
+        if (bounds.Width < 20 || bounds.Height < 20)
+        {
+            return WheelDragMode.None;
+        }
+
+        CalculateGeometry(
+            bounds,
+            out Point center,
+            out double rOuter,
+            out _,
+            out double rInner,
+            out _,
+            out Rect svRect);
+
+        if (svRect.Contains(point))
+        {
+            return WheelDragMode.SaturationValue;
+        }
+
+        double dx = point.X - center.X;
+        double dy = point.Y - center.Y;
+        double dist = Math.Sqrt(dx * dx + dy * dy);
+
+        if (dist >= rInner && dist <= rOuter)
+        {
+            return WheelDragMode.Hue;
+        }
+
+        return WheelDragMode.None;
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        var arranged = base.ArrangeOverride(finalSize);
+        UpdateRingGeometry(arranged);
+        return arranged;
+    }
+
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        UpdateRingGeometry(e.NewSize);
+    }
+
+    private void UpdateRingGeometry(Size size)
+    {
+        if (size.Width < 20 || size.Height < 20)
+        {
+            return;
+        }
+
+        CalculateGeometry(
+            new Rect(size),
+            out Point center,
+            out _,
+            out double ringThickness,
+            out _,
+            out _,
+            out _);
+
+        var targetCenter = new RelativePoint(center.X, center.Y, RelativeUnit.Absolute);
+        if (_hueBrush.Center != targetCenter)
+        {
+            _hueBrush.Center = targetCenter;
+        }
+
+        if (Math.Abs(_hueRingPen.Thickness - ringThickness) > 0.001)
+        {
+            _hueRingPen.Thickness = ringThickness;
+        }
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -339,8 +416,6 @@ public class ColorWheelControl : Control
         _svHueStop.Color = Color.FromRgb(pureHue.R, pureHue.G, pureHue.B);
         _hueHandleFillBrush.Color = Color.FromRgb(pureHue.R, pureHue.G, pureHue.B);
         _isInternalUpdate = false;
-
-        InvalidateVisual();
     }
 
     private void UpdateColorFromHsv()
@@ -350,7 +425,7 @@ public class ColorWheelControl : Control
         _hueHandleFillBrush.Color = Color.FromRgb(pureHue.R, pureHue.G, pureHue.B);
 
         byte alpha = SelectedColor.A;
-        if (alpha == 0 && SelectedColor == PixelColor.Transparent)
+        if (alpha == 0)
         {
             alpha = 255;
         }
@@ -361,8 +436,6 @@ public class ColorWheelControl : Control
             SelectedColor = newColor;
             ColorChanged?.Invoke(this, newColor);
         }
-
-        InvalidateVisual();
     }
 
     public override void Render(DrawingContext context)
@@ -378,7 +451,7 @@ public class ColorWheelControl : Control
             bounds,
             out Point center,
             out _,
-            out double ringThickness,
+            out _,
             out _,
             out double rMid,
             out Rect svRect);
@@ -389,11 +462,7 @@ public class ColorWheelControl : Control
             context.DrawRectangle(Background, null, bounds);
         }
 
-        // 1. Update Hue brush center & pen thickness (zero allocations)
-        _hueBrush.Center = new RelativePoint(center.X, center.Y, RelativeUnit.Absolute);
-        _hueRingPen.Thickness = ringThickness;
-
-        // 2. Draw outer continuous Hue sweep ring
+        // 1. Draw outer continuous Hue sweep ring (brush center & pen thickness maintained on arrange/resize)
         context.DrawEllipse(null, _hueRingPen, center, rMid, rMid);
 
         // 3. Draw inner SV square (horizontal pure hue gradient, overlaid by vertical black gradient)
@@ -422,36 +491,39 @@ public class ColorWheelControl : Control
         }
 
         var point = p.Position;
-        CalculateGeometry(
-            Bounds,
-            out Point center,
-            out double rOuter,
-            out _,
-            out double rInner,
-            out _,
-            out Rect svRect);
+        var hitRegion = HitTestRegion(point, Bounds);
 
-        if (svRect.Contains(point))
+        if (hitRegion == WheelDragMode.SaturationValue)
         {
+            CalculateGeometry(
+                Bounds,
+                out _,
+                out _,
+                out _,
+                out _,
+                out _,
+                out Rect svRect);
+
             _dragMode = WheelDragMode.SaturationValue;
             e.Pointer.Capture(this);
             UpdateSaturationValueFromPosition(point, svRect);
             e.Handled = true;
         }
-        else
+        else if (hitRegion == WheelDragMode.Hue)
         {
-            double dx = point.X - center.X;
-            double dy = point.Y - center.Y;
-            double dist = Math.Sqrt(dx * dx + dy * dy);
+            CalculateGeometry(
+                Bounds,
+                out Point center,
+                out _,
+                out _,
+                out _,
+                out _,
+                out _);
 
-            // Ring hit-test with generous tolerance for comfortable interaction
-            if ((dist >= rInner - 4.0 && dist <= rOuter + 6.0) || dist > rInner)
-            {
-                _dragMode = WheelDragMode.Hue;
-                e.Pointer.Capture(this);
-                UpdateHueFromPosition(point, center);
-                e.Handled = true;
-            }
+            _dragMode = WheelDragMode.Hue;
+            e.Pointer.Capture(this);
+            UpdateHueFromPosition(point, center);
+            e.Handled = true;
         }
     }
 
@@ -505,13 +577,15 @@ public class ColorWheelControl : Control
     private void UpdateHueFromPosition(Point point, Point center)
     {
         float newHue = CalculateHueFromPoint(point, center);
-        if (Math.Abs(Hue - newHue) > 0.001f)
+        bool promoteAlpha = SelectedColor.A == 0;
+        bool promoteBlack = Value <= 0.001f && Saturation <= 0.001f;
+        if (Math.Abs(Hue - newHue) > 0.001f || promoteAlpha || promoteBlack)
         {
             _isInternalUpdate = true;
             Hue = newHue;
 
             // If color was at zero saturation & brightness (pure black), promote to full color on hue ring click
-            if (Value <= 0.001f && Saturation <= 0.001f)
+            if (promoteBlack)
             {
                 Saturation = 1f;
                 Value = 1f;
@@ -525,7 +599,7 @@ public class ColorWheelControl : Control
     private void UpdateSaturationValueFromPosition(Point point, Rect svRect)
     {
         CalculateSaturationValueFromPoint(point, svRect, out float s, out float v);
-        if (Math.Abs(Saturation - s) > 0.001f || Math.Abs(Value - v) > 0.001f)
+        if (Math.Abs(Saturation - s) > 0.001f || Math.Abs(Value - v) > 0.001f || SelectedColor.A == 0)
         {
             _isInternalUpdate = true;
             Saturation = s;

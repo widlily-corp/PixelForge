@@ -1,3 +1,5 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -8,10 +10,7 @@ using Avalonia.Skia;
 using Avalonia.Threading;
 using PixelForge.App.Services;
 using PixelForge.App.ViewModels;
-using PixelForge.Core.Algorithms;
-using PixelForge.Core.History;
 using PixelForge.Core.Models;
-using PixelForge.Core.Patterns;
 using PixelForge.Core.Tools;
 using PixelForge.Core.Transforms;
 using SkiaSharp;
@@ -111,13 +110,25 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
     public ToolViewModel? ToolViewModel
     {
         get => _toolViewModel;
-        set => SetAndRaise(ToolViewModelProperty, ref _toolViewModel, value);
+        set
+        {
+            if (SetAndRaise(ToolViewModelProperty, ref _toolViewModel, value))
+            {
+                OnToolViewModelChanged();
+            }
+        }
     }
 
     public PaletteViewModel? PaletteViewModel
     {
         get => _paletteViewModel;
-        set => SetAndRaise(PaletteViewModelProperty, ref _paletteViewModel, value);
+        set
+        {
+            if (SetAndRaise(PaletteViewModelProperty, ref _paletteViewModel, value))
+            {
+                OnPaletteViewModelChanged();
+            }
+        }
     }
 
     public HistoryViewModel? HistoryViewModel
@@ -125,186 +136,106 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         get => _historyViewModel;
         set
         {
-            if (_historyViewModel != value)
+            if (SetAndRaise(HistoryViewModelProperty, ref _historyViewModel, value))
             {
-                if (_historyViewModel != null)
-                {
-                    _historyViewModel.Service.HistoryChanged -= MarkCompositeDirty;
-                }
-                if (SetAndRaise(HistoryViewModelProperty, ref _historyViewModel, value))
-                {
-                    if (_historyViewModel != null)
-                    {
-                        _historyViewModel.Service.HistoryChanged += MarkCompositeDirty;
-                    }
-                }
+                SubscribeToHistory(_historyViewModel);
+                SyncToolContext();
             }
         }
     }
 
-    // Cached cursors to prevent allocations during mouse interactions
+    // Cached cursors to prevent allocations during pointer interactions
     private static Cursor? _panHandCursor;
-    private static Cursor PanHandCursor => _panHandCursor ??= new Cursor(StandardCursorType.Hand);
+    private static Cursor? _crossCursor;
+    private static Cursor? _topLeftCornerCursor;
+    private static Cursor? _topRightCornerCursor;
+    private static Cursor? _sizeNorthSouthCursor;
+    private static Cursor? _sizeWestEastCursor;
+    private static Cursor? _sizeAllCursor;
+
+    private static Cursor? TryCreateCursor(StandardCursorType type)
+    {
+        try
+        {
+            return new Cursor(type);
+        }
+        catch
+        {
+            // Fallback for headless test environments without ICursorFactory
+            return null;
+        }
+    }
+
+    private static Cursor? PanHandCursor => _panHandCursor ??= TryCreateCursor(StandardCursorType.Hand);
+    private static Cursor? CrossCursor => _crossCursor ??= TryCreateCursor(StandardCursorType.Cross);
+    private static Cursor? TopLeftCornerCursor => _topLeftCornerCursor ??= TryCreateCursor(StandardCursorType.TopLeftCorner);
+    private static Cursor? TopRightCornerCursor => _topRightCornerCursor ??= TryCreateCursor(StandardCursorType.TopRightCorner);
+    private static Cursor? SizeNorthSouthCursor => _sizeNorthSouthCursor ??= TryCreateCursor(StandardCursorType.SizeNorthSouth);
+    private static Cursor? SizeWestEastCursor => _sizeWestEastCursor ??= TryCreateCursor(StandardCursorType.SizeWestEast);
+    private static Cursor? SizeAllCursor => _sizeAllCursor ??= TryCreateCursor(StandardCursorType.SizeAll);
 
     // Viewport transform
     private float _panX;
     private float _panY;
     private bool _hasInitializedViewport;
 
-    // Pointer interaction states
+    // Pointer interaction & tool routing states
     private bool _isPanning;
     private Point _lastPanPointerPos;
     private bool _isSpacePressed;
     private bool _isDrawing;
-    private int _lastDrawnPixelX = -1;
-    private int _lastDrawnPixelY = -1;
-    private int _strokeStartPixelX = -1;
-    private int _strokeStartPixelY = -1;
+    private bool _strokeIsPrimary = true;
+    private ITool? _activeGestureTool;
     private int _currentHoverPixelX = -1;
     private int _currentHoverPixelY = -1;
     private bool _isHovering;
 
-    // Active stroke deltas for Undo/Redo
-    private readonly List<PixelDelta> _activeStrokeDeltas = new(512);
-    private readonly HashSet<long> _touchedPixelKeys = new(512);
+    // Shared ToolContext synced to ToolViewModel
+    private ToolContext? _toolContext;
+    private bool _isSyncingToolContext;
+    private bool _hasLoggedRenderError;
 
-    // Stroke stabilizer & Pixel-Perfect line smoothing
-    private readonly StrokeStabilizer _strokeStabilizer = new();
-    private readonly List<StrokeStep> _strokeSteps = new(512);
-
-    // Pre-allocated Skia resources for Zero-Allocation rendering
-    private readonly SKPaint _checkerboardPaint = new() { IsAntialias = false };
-    private readonly SKPaint _bitmapPaint = new() { FilterQuality = SKFilterQuality.None, IsAntialias = false };
-    private readonly SKPaint _tiledNeighborPaint = new()
-    {
-        FilterQuality = SKFilterQuality.None,
-        IsAntialias = false,
-        Color = new SKColor(255, 255, 255, 102) // ~40% opacity
-    };
-    private readonly SKPaint _tiledBorderPaint = new()
-    {
-        Color = new SKColor(0, 210, 255, 75), // subtle cyan border between tiles
-        StrokeWidth = 1f,
-        IsAntialias = false,
-        Style = SKPaintStyle.Stroke
-    };
-    private readonly SKPaint _gridPaint = new()
-    {
-        Color = new SKColor(255, 255, 255, 40),
-        StrokeWidth = 1f,
-        IsAntialias = false,
-        Style = SKPaintStyle.Stroke
-    };
-    private readonly SKPaint _gridDarkPaint = new()
-    {
-        Color = new SKColor(0, 0, 0, 30),
-        StrokeWidth = 1f,
-        IsAntialias = false,
-        Style = SKPaintStyle.Stroke
-    };
-    private readonly SKPaint _tileGridPaint = new()
-    {
-        Color = new SKColor(0, 210, 255, 65), // subtle cyan alpha ~65 (40-70 range)
-        StrokeWidth = 1.2f,
-        IsAntialias = false,
-        Style = SKPaintStyle.Stroke
-    };
-    private readonly SKPaint _symmetryPaint = new()
-    {
-        Color = new SKColor(0, 210, 255, 180),
-        StrokeWidth = 1.5f,
-        IsAntialias = false,
-        PathEffect = SKPathEffect.CreateDash([6f, 4f], 0f),
-        Style = SKPaintStyle.Stroke
-    };
-    private readonly SKPaint _previewStrokePaint = new()
-    {
-        StrokeWidth = 1f,
-        IsAntialias = false,
-        Style = SKPaintStyle.Stroke
-    };
-    private readonly SKPaint _previewFillPaint = new()
-    {
-        IsAntialias = false,
-        Style = SKPaintStyle.Fill
-    };
-    private readonly SKPaint _selectionPaint = new()
-    {
-        Color = new SKColor(255, 255, 255, 220),
-        StrokeWidth = 1.5f,
-        IsAntialias = false,
-        PathEffect = SKPathEffect.CreateDash([4f, 4f], 0f),
-        Style = SKPaintStyle.Stroke
-    };
-    private readonly SKPaint _cursorHoverPaint = new()
-    {
-        Color = new SKColor(255, 255, 255, 120),
-        StrokeWidth = 1f,
-        IsAntialias = false,
-        Style = SKPaintStyle.Stroke
-    };
-    private readonly SKPaint _referenceOverlayPaint = new()
-    {
-        IsAntialias = true,
-        FilterQuality = SKFilterQuality.Low
-    };
+    // Pre-allocated Skia resources for Zero-Allocation rendering (recreated on attach, disposed on detach)
+    private SKPaint? _checkerboardPaint;
+    private SKShader? _checkerboardShader;
+    private SKPaint? _bitmapPaint;
+    private SKPaint? _tiledNeighborPaint;
+    private SKPaint? _tiledBorderPaint;
+    private SKPaint? _gridPaint;
+    private SKPaint? _tileGridPaint;
+    private SKPaint? _symmetryPaint;
+    private SKPathEffect? _symmetryDashEffect;
+    private SKPaint? _previewFillPaint;
+    private SKPaint? _selectionPaint;
+    private SKPathEffect? _selectionDashEffect;
+    private SKPath? _selectionMarqueePath;
+    private SKPaint? _cursorHoverPaint;
+    private SKPaint? _referenceOverlayPaint;
 
     // Zero-Alloc Free Transform Skia resources
-    private readonly SKPaint _transformOutlinePaint = new()
-    {
-        Color = new SKColor(0, 200, 255, 230),
-        StrokeWidth = 1.5f,
-        IsAntialias = false,
-        PathEffect = SKPathEffect.CreateDash([4f, 4f], 0f),
-        Style = SKPaintStyle.Stroke
-    };
-    private readonly SKPaint _transformHandleFillPaint = new()
-    {
-        Color = new SKColor(255, 255, 255, 255),
-        IsAntialias = true,
-        Style = SKPaintStyle.Fill
-    };
-    private readonly SKPaint _transformHandleStrokePaint = new()
-    {
-        Color = new SKColor(0, 0, 0, 220),
-        StrokeWidth = 1.5f,
-        IsAntialias = true,
-        Style = SKPaintStyle.Stroke
-    };
-    private readonly SKPaint _transformStemPaint = new()
-    {
-        Color = new SKColor(0, 200, 255, 200),
-        StrokeWidth = 1f,
-        IsAntialias = false,
-        Style = SKPaintStyle.Stroke
-    };
-    private readonly SKPaint _transformPivotPaint = new()
-    {
-        Color = new SKColor(255, 100, 0, 230),
-        StrokeWidth = 1.5f,
-        IsAntialias = true,
-        Style = SKPaintStyle.Stroke
-    };
+    private SKPaint? _transformOutlinePaint;
+    private SKPathEffect? _transformOutlineDashEffect;
+    private SKPath? _transformOutlinePath;
+    private SKPaint? _transformHandleFillPaint;
+    private SKPaint? _transformHandleStrokePaint;
+    private SKPaint? _transformStemPaint;
+    private SKPaint? _transformPivotPaint;
     private SKBitmap? _transformPreviewBitmap;
 
+    // Large tool preview offscreen buffer
+    private SKBitmap? _toolPreviewBitmap;
+    private PixelColor[]? _toolPreviewPixels;
+
     // Zero-Alloc Onion Skinning Skia resources
-    private readonly SKPaint _prevOnionPaint = new()
-    {
-        FilterQuality = SKFilterQuality.None,
-        IsAntialias = false
-    };
-    private readonly SKPaint _nextOnionPaint = new()
-    {
-        FilterQuality = SKFilterQuality.None,
-        IsAntialias = false
-    };
+    private SKPaint? _prevOnionPaint;
+    private SKPaint? _nextOnionPaint;
     private SKColorFilter? _prevColorFilter;
     private SKColorFilter? _nextColorFilter;
     private PixelColor _cachedPrevTint;
     private PixelColor _cachedNextTint;
 
-    private const int MaxOnionBitmaps = 10;
-    private readonly SKBitmap?[] _onionBitmaps = new SKBitmap?[MaxOnionBitmaps];
+    private const int InitialOnionBitmapCapacity = 10;
+    private SKBitmap?[] _onionBitmaps = new SKBitmap?[InitialOnionBitmapCapacity];
     private PixelColor[]? _onionPixelBuffer;
     private int _onionBufferWidth;
     private int _onionBufferHeight;
@@ -313,8 +244,17 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
     private SKBitmap? _compositeBitmap;
     private PixelColor[]? _compositePixels;
     private bool _isDirtyComposite = true;
-    private PixelCanvas? _subscribedCanvas;
+
+    // Tracked subscriptions for leak-free lifecycle
+    private MainViewModel? _subscribedMainViewModel;
     private CanvasViewModel? _subscribedCanvasViewModel;
+    private PixelCanvas? _subscribedCanvas;
+    private readonly List<Layer> _subscribedLayers = new();
+    private ReferenceImageOverlay? _subscribedReferenceOverlay;
+    private SelectionModel? _subscribedSelection;
+    private Core.History.UndoRedoService? _subscribedHistoryService;
+    private ToolViewModel? _subscribedToolViewModel;
+    private PaletteViewModel? _subscribedPaletteViewModel;
 
     // ICustomDrawOperation bounds
     Rect ICustomDrawOperation.Bounds => new(0, 0, Bounds.Width, Bounds.Height);
@@ -324,11 +264,228 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         ClipToBounds = true;
         Focusable = true;
 
+        EnsureSkiaResources();
+    }
+
+    private void EnsureSkiaResources()
+    {
+        if (_checkerboardPaint != null)
+        {
+            return;
+        }
+
+        _checkerboardPaint = new SKPaint { IsAntialias = false };
+        _bitmapPaint = new SKPaint { FilterQuality = SKFilterQuality.None, IsAntialias = false };
+        _tiledNeighborPaint = new SKPaint
+        {
+            FilterQuality = SKFilterQuality.None,
+            IsAntialias = false,
+            Color = new SKColor(255, 255, 255, 102)
+        };
+        _tiledBorderPaint = new SKPaint
+        {
+            Color = new SKColor(0, 210, 255, 75),
+            StrokeWidth = 1f,
+            IsAntialias = false,
+            Style = SKPaintStyle.Stroke
+        };
+        _gridPaint = new SKPaint
+        {
+            Color = new SKColor(255, 255, 255, 40),
+            StrokeWidth = 1f,
+            IsAntialias = false,
+            Style = SKPaintStyle.Stroke
+        };
+        _tileGridPaint = new SKPaint
+        {
+            Color = new SKColor(0, 210, 255, 65),
+            StrokeWidth = 1.2f,
+            IsAntialias = false,
+            Style = SKPaintStyle.Stroke
+        };
+
+        _symmetryDashEffect = SKPathEffect.CreateDash([6f, 4f], 0f);
+        _symmetryPaint = new SKPaint
+        {
+            Color = new SKColor(0, 210, 255, 180),
+            StrokeWidth = 1.5f,
+            IsAntialias = false,
+            PathEffect = _symmetryDashEffect,
+            Style = SKPaintStyle.Stroke
+        };
+
+        _previewFillPaint = new SKPaint
+        {
+            IsAntialias = false,
+            Style = SKPaintStyle.Fill
+        };
+
+        _selectionDashEffect = SKPathEffect.CreateDash([4f, 4f], 0f);
+        _selectionPaint = new SKPaint
+        {
+            Color = new SKColor(255, 255, 255, 220),
+            StrokeWidth = 1.5f,
+            IsAntialias = false,
+            PathEffect = _selectionDashEffect,
+            Style = SKPaintStyle.Stroke
+        };
+        _selectionMarqueePath = new SKPath();
+
+        _cursorHoverPaint = new SKPaint
+        {
+            Color = new SKColor(255, 255, 255, 120),
+            StrokeWidth = 1f,
+            IsAntialias = false,
+            Style = SKPaintStyle.Stroke
+        };
+        _referenceOverlayPaint = new SKPaint
+        {
+            IsAntialias = true,
+            FilterQuality = SKFilterQuality.Low
+        };
+
+        _transformOutlineDashEffect = SKPathEffect.CreateDash([4f, 4f], 0f);
+        _transformOutlinePaint = new SKPaint
+        {
+            Color = new SKColor(0, 200, 255, 230),
+            StrokeWidth = 1.5f,
+            IsAntialias = false,
+            PathEffect = _transformOutlineDashEffect,
+            Style = SKPaintStyle.Stroke
+        };
+        _transformOutlinePath = new SKPath();
+
+        _transformHandleFillPaint = new SKPaint
+        {
+            Color = new SKColor(255, 255, 255, 255),
+            IsAntialias = true,
+            Style = SKPaintStyle.Fill
+        };
+        _transformHandleStrokePaint = new SKPaint
+        {
+            Color = new SKColor(0, 0, 0, 220),
+            StrokeWidth = 1.5f,
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke
+        };
+        _transformStemPaint = new SKPaint
+        {
+            Color = new SKColor(0, 200, 255, 200),
+            StrokeWidth = 1f,
+            IsAntialias = false,
+            Style = SKPaintStyle.Stroke
+        };
+        _transformPivotPaint = new SKPaint
+        {
+            Color = new SKColor(255, 100, 0, 230),
+            StrokeWidth = 1.5f,
+            IsAntialias = true,
+            Style = SKPaintStyle.Stroke
+        };
+
+        _prevOnionPaint = new SKPaint
+        {
+            FilterQuality = SKFilterQuality.None,
+            IsAntialias = false
+        };
+        _nextOnionPaint = new SKPaint
+        {
+            FilterQuality = SKFilterQuality.None,
+            IsAntialias = false
+        };
+
         InitializeCheckerboardShader();
+    }
+
+    private void DisposeSkiaResources()
+    {
+        if (_checkerboardPaint != null)
+        {
+            _checkerboardPaint.Shader = null;
+            _checkerboardPaint.Dispose();
+            _checkerboardPaint = null;
+        }
+        _checkerboardShader?.Dispose();
+        _checkerboardShader = null;
+
+        _bitmapPaint?.Dispose();
+        _bitmapPaint = null;
+        _tiledNeighborPaint?.Dispose();
+        _tiledNeighborPaint = null;
+        _tiledBorderPaint?.Dispose();
+        _tiledBorderPaint = null;
+        _gridPaint?.Dispose();
+        _gridPaint = null;
+        _tileGridPaint?.Dispose();
+        _tileGridPaint = null;
+
+        if (_symmetryPaint != null)
+        {
+            _symmetryPaint.PathEffect = null;
+            _symmetryPaint.Dispose();
+            _symmetryPaint = null;
+        }
+        _symmetryDashEffect?.Dispose();
+        _symmetryDashEffect = null;
+
+        _previewFillPaint?.Dispose();
+        _previewFillPaint = null;
+
+        if (_selectionPaint != null)
+        {
+            _selectionPaint.PathEffect = null;
+            _selectionPaint.Dispose();
+            _selectionPaint = null;
+        }
+        _selectionDashEffect?.Dispose();
+        _selectionDashEffect = null;
+        _selectionMarqueePath?.Dispose();
+        _selectionMarqueePath = null;
+
+        _cursorHoverPaint?.Dispose();
+        _cursorHoverPaint = null;
+        _referenceOverlayPaint?.Dispose();
+        _referenceOverlayPaint = null;
+
+        if (_transformOutlinePaint != null)
+        {
+            _transformOutlinePaint.PathEffect = null;
+            _transformOutlinePaint.Dispose();
+            _transformOutlinePaint = null;
+        }
+        _transformOutlineDashEffect?.Dispose();
+        _transformOutlineDashEffect = null;
+        _transformOutlinePath?.Dispose();
+        _transformOutlinePath = null;
+
+        _transformHandleFillPaint?.Dispose();
+        _transformHandleFillPaint = null;
+        _transformHandleStrokePaint?.Dispose();
+        _transformHandleStrokePaint = null;
+        _transformStemPaint?.Dispose();
+        _transformStemPaint = null;
+        _transformPivotPaint?.Dispose();
+        _transformPivotPaint = null;
+
+        _transformPreviewBitmap?.Dispose();
+        _transformPreviewBitmap = null;
+
+        _toolPreviewBitmap?.Dispose();
+        _toolPreviewBitmap = null;
+        _toolPreviewPixels = null;
+
+        _compositeBitmap?.Dispose();
+        _compositeBitmap = null;
+        _compositePixels = null;
+        _isDirtyComposite = true;
+
+        DisposeOnionSkinResources();
     }
 
     private void InitializeCheckerboardShader()
     {
+        if (_checkerboardPaint == null) return;
+
         int checkerSize = CanvasViewModel?.CheckerSize ?? 16;
         if (checkerSize < 2) checkerSize = 16;
         int halfSize = Math.Max(1, checkerSize / 2);
@@ -347,13 +504,16 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         }
 
         var shader = SKShader.CreateBitmap(tileBitmap, SKShaderTileMode.Repeat, SKShaderTileMode.Repeat);
-        _checkerboardPaint.Shader?.Dispose();
-        _checkerboardPaint.Shader = shader;
+        _checkerboardPaint.Shader = null;
+        _checkerboardShader?.Dispose();
+        _checkerboardShader = shader;
+        _checkerboardPaint.Shader = _checkerboardShader;
     }
 
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
+        SubscribeToMainViewModel(DataContext as MainViewModel);
         if (DataContext is MainViewModel mainVm)
         {
             CanvasViewModel = mainVm.CanvasViewModel;
@@ -361,31 +521,128 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
             PaletteViewModel = mainVm.PaletteViewModel;
             HistoryViewModel = mainVm.HistoryViewModel;
             IsTiledMode = mainVm.IsTiledMode;
-            mainVm.PropertyChanged += (s, args) =>
-            {
-                if (args.PropertyName == nameof(MainViewModel.IsTiledMode))
-                {
-                    IsTiledMode = mainVm.IsTiledMode;
-                }
-            };
+        }
+    }
+
+    private void SubscribeToMainViewModel(MainViewModel? mainVm)
+    {
+        if (ReferenceEquals(_subscribedMainViewModel, mainVm))
+        {
+            return;
+        }
+
+        if (_subscribedMainViewModel != null)
+        {
+            _subscribedMainViewModel.PropertyChanged -= OnMainViewModelPropertyChanged;
+            _subscribedMainViewModel = null;
+        }
+
+        if (mainVm != null)
+        {
+            _subscribedMainViewModel = mainVm;
+            _subscribedMainViewModel.PropertyChanged += OnMainViewModelPropertyChanged;
+        }
+    }
+
+    private void OnMainViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.IsTiledMode) && _subscribedMainViewModel != null)
+        {
+            IsTiledMode = _subscribedMainViewModel.IsTiledMode;
+        }
+    }
+
+    private void SubscribeToHistory(HistoryViewModel? historyVm)
+    {
+        var nextService = historyVm?.Service;
+        if (ReferenceEquals(_subscribedHistoryService, nextService))
+        {
+            return;
+        }
+
+        if (_subscribedHistoryService != null)
+        {
+            _subscribedHistoryService.HistoryChanged -= MarkCompositeDirty;
+            _subscribedHistoryService = null;
+        }
+
+        if (nextService != null)
+        {
+            _subscribedHistoryService = nextService;
+            _subscribedHistoryService.HistoryChanged += MarkCompositeDirty;
+        }
+    }
+
+    private void OnToolViewModelChanged()
+    {
+        if (_subscribedToolViewModel != null)
+        {
+            _subscribedToolViewModel.PropertyChanged -= OnToolViewModelPropertyChanged;
+            _subscribedToolViewModel = null;
+        }
+
+        if (_toolViewModel != null)
+        {
+            _subscribedToolViewModel = _toolViewModel;
+            _subscribedToolViewModel.PropertyChanged += OnToolViewModelPropertyChanged;
+            SyncToolContext();
+        }
+
+        InvalidateVisual();
+    }
+
+    private void OnToolViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        SyncToolContext();
+        if (e.PropertyName == nameof(ToolViewModel.ActiveTool) &&
+            ToolViewModel?.ActiveTool != CanvasToolType.Transform &&
+            !_isPanning &&
+            !_isSpacePressed)
+        {
+            SetCursorSafe(Cursor.Default);
+        }
+
+        if (e.PropertyName is nameof(ToolViewModel.ActiveTool)
+            or nameof(ToolViewModel.BrushSize)
+            or nameof(ToolViewModel.SelectedDitherPattern)
+            or nameof(ToolViewModel.SelectedPatternPreset)
+            or nameof(ToolViewModel.SelectedGradientPreset)
+            or nameof(ToolViewModel.GradientType)
+            or nameof(ToolViewModel.IsShapeFilled)
+            or nameof(ToolViewModel.SprayRadius)
+            or nameof(ToolViewModel.SprayDensity))
+        {
+            InvalidateVisual();
+        }
+    }
+
+    private void OnPaletteViewModelChanged()
+    {
+        if (_subscribedPaletteViewModel != null)
+        {
+            _subscribedPaletteViewModel.PropertyChanged -= OnPaletteViewModelPropertyChanged;
+            _subscribedPaletteViewModel = null;
+        }
+
+        if (_paletteViewModel != null)
+        {
+            _subscribedPaletteViewModel = _paletteViewModel;
+            _subscribedPaletteViewModel.PropertyChanged += OnPaletteViewModelPropertyChanged;
+            SyncToolContext();
+        }
+    }
+
+    private void OnPaletteViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PaletteViewModel.PrimaryColor) or nameof(PaletteViewModel.SecondaryColor))
+        {
+            SyncToolContext();
         }
     }
 
     private void OnCanvasViewModelChanged()
     {
-        if (_subscribedCanvasViewModel != null)
-        {
-            _subscribedCanvasViewModel.PropertyChanged -= OnCanvasViewModelPropertyChanged;
-            _subscribedCanvasViewModel = null;
-        }
-
-        if (_subscribedCanvas != null)
-        {
-            _subscribedCanvas.PixelsChanged -= MarkCompositeDirty;
-            _subscribedCanvas.FrameChanged -= OnFrameChanged;
-            _subscribedCanvas.OnionSkin.PropertyChanged -= OnOnionSkinPropertyChanged;
-            _subscribedCanvas = null;
-        }
+        UnsubscribeCanvasViewModel();
 
         _isDirtyComposite = true;
         _hasInitializedViewport = false;
@@ -395,42 +652,228 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
             _subscribedCanvasViewModel = CanvasViewModel;
             _subscribedCanvasViewModel.PropertyChanged += OnCanvasViewModelPropertyChanged;
 
-            if (CanvasViewModel.Canvas != null)
-            {
-                _subscribedCanvas = CanvasViewModel.Canvas;
-                _subscribedCanvas.PixelsChanged += MarkCompositeDirty;
-                _subscribedCanvas.FrameChanged += OnFrameChanged;
-                _subscribedCanvas.OnionSkin.PropertyChanged += OnOnionSkinPropertyChanged;
-                CanvasViewModel.Canvas.PropertyChanged += (_, _) => MarkCompositeDirty();
-                CanvasViewModel.Canvas.Layers.CollectionChanged += (_, _) => MarkCompositeDirty();
-                foreach (var layer in CanvasViewModel.Canvas.Layers)
-                {
-                    layer.PropertyChanged += (_, _) => MarkCompositeDirty();
-                }
-            }
-
-            if (CanvasViewModel.ReferenceOverlay != null)
-            {
-                CanvasViewModel.ReferenceOverlay.PropertyChanged += (_, _) => InvalidateVisual();
-            }
+            SubscribeToCanvas(CanvasViewModel.Canvas);
+            SubscribeToReferenceOverlay(CanvasViewModel.ReferenceOverlay);
+            SubscribeToSelection(CanvasViewModel.Selection);
+            SyncToolContext();
         }
 
         InvalidateVisual();
     }
 
-    private void OnCanvasViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    private void UnsubscribeCanvasViewModel()
     {
+        if (_subscribedCanvasViewModel != null)
+        {
+            _subscribedCanvasViewModel.PropertyChanged -= OnCanvasViewModelPropertyChanged;
+            _subscribedCanvasViewModel = null;
+        }
+
+        SubscribeToCanvas(null);
+        SubscribeToReferenceOverlay(null);
+        SubscribeToSelection(null);
+    }
+
+    private void SubscribeToCanvas(PixelCanvas? canvas)
+    {
+        if (ReferenceEquals(_subscribedCanvas, canvas))
+        {
+            return;
+        }
+
+        if (_subscribedCanvas != null)
+        {
+            _subscribedCanvas.PixelsChanged -= MarkCompositeDirty;
+            _subscribedCanvas.FrameChanged -= OnFrameChanged;
+            _subscribedCanvas.OnionSkin.PropertyChanged -= OnOnionSkinPropertyChanged;
+            _subscribedCanvas.PropertyChanged -= OnPixelCanvasPropertyChanged;
+            _subscribedCanvas.Layers.CollectionChanged -= OnLayersCollectionChanged;
+            UnhookAllLayers();
+            _subscribedCanvas = null;
+        }
+
+        if (canvas != null)
+        {
+            _subscribedCanvas = canvas;
+            _subscribedCanvas.PixelsChanged += MarkCompositeDirty;
+            _subscribedCanvas.FrameChanged += OnFrameChanged;
+            _subscribedCanvas.OnionSkin.PropertyChanged += OnOnionSkinPropertyChanged;
+            _subscribedCanvas.PropertyChanged += OnPixelCanvasPropertyChanged;
+            _subscribedCanvas.Layers.CollectionChanged += OnLayersCollectionChanged;
+            HookCurrentLayers(canvas.Layers);
+        }
+    }
+
+    private void HookCurrentLayers(IList<Layer> layers)
+    {
+        for (int i = 0; i < layers.Count; i++)
+        {
+            var layer = layers[i];
+            if (!_subscribedLayers.Contains(layer))
+            {
+                layer.PropertyChanged += OnLayerPropertyChanged;
+                _subscribedLayers.Add(layer);
+            }
+        }
+    }
+
+    private void UnhookAllLayers()
+    {
+        for (int i = 0; i < _subscribedLayers.Count; i++)
+        {
+            _subscribedLayers[i].PropertyChanged -= OnLayerPropertyChanged;
+        }
+        _subscribedLayers.Clear();
+    }
+
+    private void OnLayersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            UnhookAllLayers();
+            if (_subscribedCanvas != null)
+            {
+                HookCurrentLayers(_subscribedCanvas.Layers);
+            }
+        }
+        else
+        {
+            if (e.OldItems != null)
+            {
+                foreach (var item in e.OldItems)
+                {
+                    if (item is Layer oldLayer)
+                    {
+                        oldLayer.PropertyChanged -= OnLayerPropertyChanged;
+                        _subscribedLayers.Remove(oldLayer);
+                    }
+                }
+            }
+
+            if (e.NewItems != null)
+            {
+                foreach (var item in e.NewItems)
+                {
+                    if (item is Layer newLayer && !_subscribedLayers.Contains(newLayer))
+                    {
+                        newLayer.PropertyChanged += OnLayerPropertyChanged;
+                        _subscribedLayers.Add(newLayer);
+                    }
+                }
+            }
+        }
+
+        SyncToolContext();
+        MarkCompositeDirty();
+    }
+
+    private void OnLayerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        MarkCompositeDirty();
+    }
+
+    private void OnPixelCanvasPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PixelCanvas.ActiveLayer))
+        {
+            SyncToolContext();
+        }
+        MarkCompositeDirty();
+    }
+
+    private void SubscribeToReferenceOverlay(ReferenceImageOverlay? overlay)
+    {
+        if (ReferenceEquals(_subscribedReferenceOverlay, overlay))
+        {
+            return;
+        }
+
+        if (_subscribedReferenceOverlay != null)
+        {
+            _subscribedReferenceOverlay.PropertyChanged -= OnReferenceOverlayPropertyChanged;
+            _subscribedReferenceOverlay = null;
+        }
+
+        if (overlay != null)
+        {
+            _subscribedReferenceOverlay = overlay;
+            _subscribedReferenceOverlay.PropertyChanged += OnReferenceOverlayPropertyChanged;
+        }
+    }
+
+    private void OnReferenceOverlayPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        InvalidateVisual();
+    }
+
+    private void SubscribeToSelection(SelectionModel? selection)
+    {
+        if (ReferenceEquals(_subscribedSelection, selection))
+        {
+            return;
+        }
+
+        if (_subscribedSelection != null)
+        {
+            _subscribedSelection.PropertyChanged -= OnSelectionPropertyChanged;
+            _subscribedSelection = null;
+        }
+
+        if (selection != null)
+        {
+            _subscribedSelection = selection;
+            _subscribedSelection.PropertyChanged += OnSelectionPropertyChanged;
+        }
+    }
+
+    private void OnSelectionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        InvalidateVisual();
+    }
+
+    private void OnCanvasViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(CanvasViewModel.Canvas) && CanvasViewModel != null)
+        {
+            SubscribeToCanvas(CanvasViewModel.Canvas);
+            SyncToolContext();
+            MarkCompositeDirty();
+            return;
+        }
+
+        if (e.PropertyName == nameof(CanvasViewModel.ReferenceOverlay) && CanvasViewModel != null)
+        {
+            SubscribeToReferenceOverlay(CanvasViewModel.ReferenceOverlay);
+            InvalidateVisual();
+            return;
+        }
+
+        if (e.PropertyName == nameof(CanvasViewModel.Selection) && CanvasViewModel != null)
+        {
+            SubscribeToSelection(CanvasViewModel.Selection);
+            SyncToolContext();
+            InvalidateVisual();
+            return;
+        }
+
         if (e.PropertyName is nameof(CanvasViewModel.CheckerSize) or nameof(CanvasViewModel.ColorCheckerLight) or nameof(CanvasViewModel.ColorCheckerDark))
         {
             InitializeCheckerboardShader();
         }
-        if (e.PropertyName == nameof(CanvasViewModel.IsPlaying))
+
+        if (e.PropertyName == nameof(CanvasViewModel.IsPlaying) && CanvasViewModel != null)
         {
-            if (CanvasViewModel != null)
-            {
-                IsPlaying = CanvasViewModel.IsPlaying;
-            }
+            IsPlaying = CanvasViewModel.IsPlaying;
         }
+
+        if (e.PropertyName is nameof(CanvasViewModel.ShowSymmetryX)
+            or nameof(CanvasViewModel.ShowSymmetryY)
+            or nameof(CanvasViewModel.SymmetryAxisX)
+            or nameof(CanvasViewModel.SymmetryAxisY))
+        {
+            SyncToolContext();
+        }
+
         InvalidateVisual();
     }
 
@@ -439,7 +882,7 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         MarkCompositeDirty();
     }
 
-    private void OnOnionSkinPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    private void OnOnionSkinPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         MarkCompositeDirty();
     }
@@ -472,8 +915,9 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         if (CanvasViewModel == null) return;
         float cw = CanvasViewModel.CanvasWidth * CanvasViewModel.Zoom;
         float ch = CanvasViewModel.CanvasHeight * CanvasViewModel.Zoom;
-        _panX = (float)(Bounds.Width - cw) / 2f;
-        _panY = (float)(Bounds.Height - ch) / 2f;
+        float scale = GetRenderScale();
+        _panX = SnapToDevicePixel((float)(Bounds.Width - cw) / 2f, scale);
+        _panY = SnapToDevicePixel((float)(Bounds.Height - ch) / 2f, scale);
     }
 
     public override void Render(DrawingContext context)
@@ -494,43 +938,77 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         // of every frame; disposing them here causes an AccessViolationException on frame 2.
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        EnsureSkiaResources();
+        _hasLoggedRenderError = false;
+
+        SubscribeToMainViewModel(DataContext as MainViewModel);
+        if (_canvasViewModel != null)
+        {
+            _subscribedCanvasViewModel = _canvasViewModel;
+            _subscribedCanvasViewModel.PropertyChanged += OnCanvasViewModelPropertyChanged;
+            SubscribeToCanvas(_canvasViewModel.Canvas);
+            SubscribeToReferenceOverlay(_canvasViewModel.ReferenceOverlay);
+            SubscribeToSelection(_canvasViewModel.Selection);
+        }
+
+        if (_toolViewModel != null)
+        {
+            _subscribedToolViewModel = _toolViewModel;
+            _subscribedToolViewModel.PropertyChanged += OnToolViewModelPropertyChanged;
+        }
+
+        if (_paletteViewModel != null)
+        {
+            _subscribedPaletteViewModel = _paletteViewModel;
+            _subscribedPaletteViewModel.PropertyChanged += OnPaletteViewModelPropertyChanged;
+        }
+
+        SubscribeToHistory(_historyViewModel);
+        SyncToolContext();
+        _isDirtyComposite = true;
+        InvalidateVisual();
+    }
+
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
-        if (_subscribedCanvasViewModel != null)
+
+        if (_isPanning)
         {
-            _subscribedCanvasViewModel.PropertyChanged -= OnCanvasViewModelPropertyChanged;
-            _subscribedCanvasViewModel = null;
+            _isPanning = false;
         }
-        if (_subscribedCanvas != null)
+
+        if (_isDrawing)
         {
-            _subscribedCanvas.PixelsChanged -= MarkCompositeDirty;
-            _subscribedCanvas.FrameChanged -= OnFrameChanged;
-            _subscribedCanvas.OnionSkin.PropertyChanged -= OnOnionSkinPropertyChanged;
-            _subscribedCanvas = null;
+            CancelActiveTool();
         }
-        _compositeBitmap?.Dispose();
-        _compositeBitmap = null;
-        _checkerboardPaint.Dispose();
-        _bitmapPaint.Dispose();
-        _tiledNeighborPaint.Dispose();
-        _tiledBorderPaint.Dispose();
-        _gridPaint.Dispose();
-        _gridDarkPaint.Dispose();
-        _tileGridPaint.Dispose();
-        _symmetryPaint.Dispose();
-        _previewStrokePaint.Dispose();
-        _previewFillPaint.Dispose();
-        _selectionPaint.Dispose();
-        _cursorHoverPaint.Dispose();
-        _referenceOverlayPaint.Dispose();
-        _transformOutlinePaint.Dispose();
-        _transformHandleFillPaint.Dispose();
-        _transformHandleStrokePaint.Dispose();
-        _transformStemPaint.Dispose();
-        _transformPivotPaint.Dispose();
-        _transformPreviewBitmap?.Dispose();
-        DisposeOnionSkinResources();
+
+        SubscribeToMainViewModel(null);
+        UnsubscribeCanvasViewModel();
+        SubscribeToHistory(null);
+
+        if (_subscribedToolViewModel != null)
+        {
+            _subscribedToolViewModel.PropertyChanged -= OnToolViewModelPropertyChanged;
+            _subscribedToolViewModel = null;
+        }
+
+        if (_subscribedPaletteViewModel != null)
+        {
+            _subscribedPaletteViewModel.PropertyChanged -= OnPaletteViewModelPropertyChanged;
+            _subscribedPaletteViewModel = null;
+        }
+
+        if (_toolContext != null)
+        {
+            _toolContext.PrimaryColorChanged -= OnToolContextPrimaryColorChanged;
+            _toolContext = null;
+        }
+
+        DisposeSkiaResources();
     }
 
     void ICustomDrawOperation.Render(ImmediateDrawingContext context)
@@ -543,12 +1021,18 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         var vm = CanvasViewModel;
         if (vm == null || vm.Canvas == null) return;
 
+        EnsureSkiaResources();
+
+        float scale = GetRenderScale(canvas);
+        GetSnappedViewportOrigin(scale, out float panX, out float panY);
+        UpdateStrokeWidthsForScale(scale);
+
         float zoom = vm.Zoom;
         int canvasW = vm.CanvasWidth;
         int canvasH = vm.CanvasHeight;
         float destW = canvasW * zoom;
         float destH = canvasH * zoom;
-        var destRect = new SKRect(_panX, _panY, _panX + destW, _panY + destH);
+        var destRect = new SKRect(panX, panY, panX + destW, panY + destH);
 
         int saveCount = canvas.Save();
         try
@@ -564,12 +1048,12 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
                 {
                     for (int tx = -1; tx <= 1; tx++)
                     {
-                        float offsetX = _panX + (tx * destW);
-                        float offsetY = _panY + (ty * destH);
+                        float offsetX = SnapToDevicePixel(panX + (tx * destW), scale);
+                        float offsetY = SnapToDevicePixel(panY + (ty * destH), scale);
                         var tileRect = new SKRect(offsetX, offsetY, offsetX + destW, offsetY + destH);
 
                         // Checkerboard
-                        canvas.DrawRect(tileRect, _checkerboardPaint);
+                        canvas.DrawRect(tileRect, _checkerboardPaint!);
 
                         // Onion skinning on central tile
                         if (tx == 0 && ty == 0 && vm.Canvas.OnionSkin.IsEnabled && vm.Canvas.Frames.Count > 1)
@@ -590,14 +1074,15 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
                         }
 
                         // Boundary separator grid between tiles
-                        canvas.DrawRect(tileRect, _tiledBorderPaint);
+                        var borderRect = SnapRectStrokeToDevicePixel(tileRect, scale);
+                        canvas.DrawRect(borderRect, _tiledBorderPaint!);
                     }
                 }
             }
             else
             {
                 // 1. Checkerboard transparency background
-                canvas.DrawRect(destRect, _checkerboardPaint);
+                canvas.DrawRect(destRect, _checkerboardPaint!);
 
                 // Onion skinning pass (Pass 1: Prev frames, Pass 2: Next frames)
                 if (vm.Canvas.OnionSkin.IsEnabled && vm.Canvas.Frames.Count > 1)
@@ -615,8 +1100,8 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
             // 2.5. Reference Image Overlay
             RenderReferenceOverlay(canvas, destRect, vm.ReferenceOverlay);
 
-            // 3. Tool live preview overlay (e.g. current shape, line, selection)
-            RenderToolPreview(canvas, destRect, zoom);
+            // 3. Tool live preview overlay (routed to ITool.GetPreviewPixels)
+            RenderToolPreview(canvas, destRect, canvasW, canvasH, zoom);
 
             // 3.5. Free Transform Overlay
             if (ToolViewModel?.ActiveTool == CanvasToolType.Transform && ToolViewModel.TransformTool.ActiveSession != null)
@@ -627,43 +1112,64 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
             // 4. Adaptive pixel grid when zoom >= 4x
             if (vm.ShowGrid && zoom >= vm.PixelGridMinZoom)
             {
-                RenderPixelGrid(canvas, destRect, canvasW, canvasH, zoom);
+                RenderPixelGrid(canvas, destRect, canvasW, canvasH, zoom, scale);
             }
 
             // 4.5. Tile grid overlay
             if (vm.ShowTileGrid && vm.TileGridSize > 1)
             {
-                RenderTileGrid(canvas, destRect, canvasW, canvasH, zoom, vm.TileGridSize);
+                RenderTileGrid(canvas, destRect, canvasW, canvasH, zoom, vm.TileGridSize, scale);
             }
 
             // 5. Symmetry axes X / Y
             if (vm.ShowSymmetryX || vm.ShowSymmetryY)
             {
-                RenderSymmetryAxes(canvas, destRect, canvasW, canvasH, zoom, vm.ShowSymmetryX, vm.ShowSymmetryY);
+                RenderSymmetryAxes(canvas, destRect, canvasW, canvasH, zoom, vm, scale);
             }
 
-            // 6. Selection outline (marching ants)
+            // 6. Selection outline (marching ants, supporting SelectionModel.Mask)
             if (vm.Selection.IsActive)
             {
-                RenderSelectionMarquee(canvas, destRect, zoom, vm.Selection);
+                RenderSelectionMarquee(canvas, destRect, zoom, vm.Selection, scale);
             }
 
             // 7. Hover cursor pixel outline
             if (_isHovering && _currentHoverPixelX >= 0 && _currentHoverPixelX < canvasW &&
                 _currentHoverPixelY >= 0 && _currentHoverPixelY < canvasH && !_isDrawing)
             {
-                RenderCursorHover(canvas, destRect, zoom);
+                RenderCursorHover(canvas, destRect, zoom, scale);
             }
+
+            _hasLoggedRenderError = false;
         }
         catch (Exception ex)
         {
-            AppLogger.LogError("PixelCanvasControl", "Exception occurred during Skia canvas render pass", ex);
-            CrashReportService.Instance.CaptureCrash(ex, "PixelCanvasControl.Render", isTerminating: false);
+            if (!_hasLoggedRenderError)
+            {
+                _hasLoggedRenderError = true;
+                AppLogger.LogError("PixelCanvasControl", "Exception occurred during Skia canvas render pass", ex);
+            }
         }
         finally
         {
             canvas.RestoreToCount(saveCount);
         }
+    }
+
+    private void UpdateStrokeWidthsForScale(float scale)
+    {
+        float onePx = 1f / scale;
+        float oneHalfPx = MathF.Max(1f, MathF.Round(1.5f * scale)) / scale;
+        float tilePx = MathF.Max(1f, MathF.Round(1.2f * scale)) / scale;
+
+        if (_gridPaint != null) _gridPaint.StrokeWidth = onePx;
+        if (_tiledBorderPaint != null) _tiledBorderPaint.StrokeWidth = onePx;
+        if (_cursorHoverPaint != null) _cursorHoverPaint.StrokeWidth = onePx;
+        if (_transformStemPaint != null) _transformStemPaint.StrokeWidth = onePx;
+        if (_tileGridPaint != null) _tileGridPaint.StrokeWidth = tilePx;
+        if (_selectionPaint != null) _selectionPaint.StrokeWidth = oneHalfPx;
+        if (_symmetryPaint != null) _symmetryPaint.StrokeWidth = oneHalfPx;
+        if (_transformOutlinePaint != null) _transformOutlinePaint.StrokeWidth = oneHalfPx;
     }
 
     private void EnsureCompositeUpdated(PixelCanvas pixelCanvas)
@@ -701,7 +1207,7 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
     private void RenderOnionSkinPass(SKCanvas canvas, SKRect destRect, PixelCanvas canvasModel)
     {
         var onion = canvasModel.OnionSkin;
-        if (!onion.IsEnabled || canvasModel.Frames.Count <= 1)
+        if (!onion.IsEnabled || canvasModel.Frames.Count <= 1 || _prevOnionPaint == null || _nextOnionPaint == null)
         {
             return;
         }
@@ -777,8 +1283,11 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
 
     private void UpdateOnionSkinFilters(OnionSkinSettings settings)
     {
+        if (_prevOnionPaint == null || _nextOnionPaint == null) return;
+
         if (_prevColorFilter == null || settings.PrevFrameTint != _cachedPrevTint)
         {
+            _prevOnionPaint.ColorFilter = null;
             _prevColorFilter?.Dispose();
             _cachedPrevTint = settings.PrevFrameTint;
             var skColor = new SKColor(_cachedPrevTint.R, _cachedPrevTint.G, _cachedPrevTint.B, _cachedPrevTint.A);
@@ -788,6 +1297,7 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
 
         if (_nextColorFilter == null || settings.NextFrameTint != _cachedNextTint)
         {
+            _nextOnionPaint.ColorFilter = null;
             _nextColorFilter?.Dispose();
             _cachedNextTint = settings.NextFrameTint;
             var skColor = new SKColor(_cachedNextTint.R, _cachedNextTint.G, _cachedNextTint.B, _cachedNextTint.A);
@@ -798,9 +1308,14 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
 
     private SKBitmap GetOrCreateOnionBitmap(int slotIndex, int width, int height)
     {
-        if (slotIndex < 0 || slotIndex >= MaxOnionBitmaps)
+        if (slotIndex < 0)
         {
             slotIndex = 0;
+        }
+
+        if (slotIndex >= _onionBitmaps.Length)
+        {
+            Array.Resize(ref _onionBitmaps, slotIndex + 1);
         }
 
         var existing = _onionBitmaps[slotIndex];
@@ -827,12 +1342,24 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
 
     private void DisposeOnionSkinResources()
     {
+        if (_prevOnionPaint != null)
+        {
+            _prevOnionPaint.ColorFilter = null;
+            _prevOnionPaint.Dispose();
+            _prevOnionPaint = null;
+        }
+
+        if (_nextOnionPaint != null)
+        {
+            _nextOnionPaint.ColorFilter = null;
+            _nextOnionPaint.Dispose();
+            _nextOnionPaint = null;
+        }
+
         _prevColorFilter?.Dispose();
         _prevColorFilter = null;
         _nextColorFilter?.Dispose();
         _nextColorFilter = null;
-        _prevOnionPaint.Dispose();
-        _nextOnionPaint.Dispose();
 
         for (int i = 0; i < _onionBitmaps.Length; i++)
         {
@@ -847,20 +1374,22 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         int origH = session.OriginalBounds.Height;
         if (origW <= 0 || origH <= 0 || session.OriginalPixels.Length < origW * origH) return;
 
-        // 1. Draw transformed preview bitmap
+        // 1. Draw transformed preview bitmap (safe pinned copy into native SKBitmap memory)
         if (_transformPreviewBitmap == null || _transformPreviewBitmap.Width != origW || _transformPreviewBitmap.Height != origH)
         {
             _transformPreviewBitmap?.Dispose();
             _transformPreviewBitmap = new SKBitmap(origW, origH, SKColorType.Rgba8888, SKAlphaType.Unpremul);
         }
 
+        long byteCount = (long)origW * origH * 4;
         unsafe
         {
-            fixed (PixelColor* ptr = session.OriginalPixels)
+            fixed (PixelColor* src = session.OriginalPixels)
             {
-                _transformPreviewBitmap.SetPixels((IntPtr)ptr);
+                Buffer.MemoryCopy(src, (void*)_transformPreviewBitmap.GetPixels(), byteCount, byteCount);
             }
         }
+        _transformPreviewBitmap.NotifyPixelsChanged();
 
         canvas.Save();
         canvas.Translate(destRect.Left, destRect.Top);
@@ -900,18 +1429,19 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         var scrRot = ToScreen(new SKPoint(midX, top - 20.0f));
         var scrPivot = ToScreen(session.Pivot);
 
-        using var path = new SKPath();
-        path.MoveTo(scrTL);
-        path.LineTo(scrTR);
-        path.LineTo(scrBR);
-        path.LineTo(scrBL);
-        path.Close();
-        canvas.DrawPath(path, _transformOutlinePaint);
+        _transformOutlinePath ??= new SKPath();
+        _transformOutlinePath.Rewind();
+        _transformOutlinePath.MoveTo(scrTL);
+        _transformOutlinePath.LineTo(scrTR);
+        _transformOutlinePath.LineTo(scrBR);
+        _transformOutlinePath.LineTo(scrBL);
+        _transformOutlinePath.Close();
+        canvas.DrawPath(_transformOutlinePath, _transformOutlinePaint!);
 
         // Rotation stem line & circle handle
-        canvas.DrawLine(scrTM, scrRot, _transformStemPaint);
-        canvas.DrawCircle(scrRot, 6.0f, _transformHandleFillPaint);
-        canvas.DrawCircle(scrRot, 6.0f, _transformHandleStrokePaint);
+        canvas.DrawLine(scrTM, scrRot, _transformStemPaint!);
+        canvas.DrawCircle(scrRot, 6.0f, _transformHandleFillPaint!);
+        canvas.DrawCircle(scrRot, 6.0f, _transformHandleStrokePaint!);
 
         // 8 handles (square 8x8)
         DrawTransformHandle(canvas, scrTL);
@@ -924,35 +1454,45 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         DrawTransformHandle(canvas, scrLM);
 
         // Pivot crosshair
-        canvas.DrawLine(scrPivot.X - 5, scrPivot.Y, scrPivot.X + 5, scrPivot.Y, _transformPivotPaint);
-        canvas.DrawLine(scrPivot.X, scrPivot.Y - 5, scrPivot.X, scrPivot.Y + 5, _transformPivotPaint);
+        canvas.DrawLine(scrPivot.X - 5, scrPivot.Y, scrPivot.X + 5, scrPivot.Y, _transformPivotPaint!);
+        canvas.DrawLine(scrPivot.X, scrPivot.Y - 5, scrPivot.X, scrPivot.Y + 5, _transformPivotPaint!);
     }
 
     private void DrawTransformHandle(SKCanvas canvas, SKPoint center, float size = 8.0f)
     {
         float half = size / 2.0f;
         var rect = new SKRect(center.X - half, center.Y - half, center.X + half, center.Y + half);
-        canvas.DrawRect(rect, _transformHandleFillPaint);
-        canvas.DrawRect(rect, _transformHandleStrokePaint);
+        canvas.DrawRect(rect, _transformHandleFillPaint!);
+        canvas.DrawRect(rect, _transformHandleStrokePaint!);
     }
 
     private void UpdateTransformCursor(TransformHandle handle)
     {
-        Cursor = handle switch
+        Cursor? targetCursor = handle switch
         {
-            TransformHandle.Rotate => new Cursor(StandardCursorType.Cross),
-            TransformHandle.TopLeft or TransformHandle.BottomRight => new Cursor(StandardCursorType.TopLeftCorner),
-            TransformHandle.TopRight or TransformHandle.BottomLeft => new Cursor(StandardCursorType.TopRightCorner),
-            TransformHandle.Top or TransformHandle.Bottom => new Cursor(StandardCursorType.SizeNorthSouth),
-            TransformHandle.Left or TransformHandle.Right => new Cursor(StandardCursorType.SizeWestEast),
-            TransformHandle.Move => new Cursor(StandardCursorType.SizeAll),
+            TransformHandle.Rotate => CrossCursor,
+            TransformHandle.TopLeft or TransformHandle.BottomRight => TopLeftCornerCursor,
+            TransformHandle.TopRight or TransformHandle.BottomLeft => TopRightCornerCursor,
+            TransformHandle.Top or TransformHandle.Bottom => SizeNorthSouthCursor,
+            TransformHandle.Left or TransformHandle.Right => SizeWestEastCursor,
+            TransformHandle.Move => SizeAllCursor,
             _ => Cursor.Default
         };
+
+        SetCursorSafe(targetCursor);
+    }
+
+    private void SetCursorSafe(Cursor? cursor)
+    {
+        if (cursor != null && !ReferenceEquals(Cursor, cursor))
+        {
+            Cursor = cursor;
+        }
     }
 
     private void RenderReferenceOverlay(SKCanvas canvas, SKRect destRect, ReferenceImageOverlay? overlay)
     {
-        if (overlay == null || !overlay.IsVisible || !overlay.HasImage || overlay.Bitmap == null) return;
+        if (overlay == null || !overlay.IsVisible || !overlay.HasImage || overlay.Bitmap == null || _referenceOverlayPaint == null) return;
 
         byte alpha = (byte)Math.Clamp((int)(overlay.Opacity * 255f), 0, 255);
         if (alpha == 0) return;
@@ -961,14 +1501,16 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         canvas.DrawBitmap(overlay.Bitmap, destRect, _referenceOverlayPaint);
     }
 
-    private void RenderPixelGrid(SKCanvas canvas, SKRect destRect, int canvasW, int canvasH, float zoom)
+    private void RenderPixelGrid(SKCanvas canvas, SKRect destRect, int canvasW, int canvasH, float zoom, float scale)
     {
+        if (_gridPaint == null) return;
+
         float left = destRect.Left;
         float top = destRect.Top;
         float right = destRect.Right;
         float bottom = destRect.Bottom;
 
-        // Viewport culling: only draw grid lines within the visible clip bounds to guarantee 60+ FPS on large canvases (e.g. 500x1000, 4096)
+        // Viewport culling: only draw grid lines within the visible clip bounds to guarantee 60+ FPS on large canvases
         var clip = canvas.LocalClipBounds;
         float visibleLeft = Math.Max(left, clip.Left);
         float visibleRight = Math.Min(right, clip.Right);
@@ -986,7 +1528,7 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         // Vertical lines
         for (int x = startX; x <= endX; x++)
         {
-            float posX = left + (x * zoom);
+            float posX = SnapStrokeCenter(left + (x * zoom), scale);
             canvas.DrawLine(posX, visibleTop, posX, visibleBottom, _gridPaint);
         }
 
@@ -996,7 +1538,7 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         // Horizontal lines
         for (int y = startY; y <= endY; y++)
         {
-            float posY = top + (y * zoom);
+            float posY = SnapStrokeCenter(top + (y * zoom), scale);
             canvas.DrawLine(visibleLeft, posY, visibleRight, posY, _gridPaint);
         }
     }
@@ -1006,7 +1548,12 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
     /// </summary>
     public void RenderTileGrid(SKCanvas canvas, SKRect destRect, int canvasW, int canvasH, float zoom, int tileSize)
     {
-        if (tileSize <= 0) return;
+        RenderTileGrid(canvas, destRect, canvasW, canvasH, zoom, tileSize, GetRenderScale(canvas));
+    }
+
+    private void RenderTileGrid(SKCanvas canvas, SKRect destRect, int canvasW, int canvasH, float zoom, int tileSize, float scale)
+    {
+        if (tileSize <= 0 || _tileGridPaint == null) return;
 
         float tileSpan = tileSize * zoom;
         if (tileSpan < 1f) return;
@@ -1042,7 +1589,7 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
             int px = t * tileSize;
             if (px > canvasW) break;
 
-            float posX = left + (px * zoom);
+            float posX = SnapStrokeCenter(left + (px * zoom), scale);
             canvas.DrawLine(posX, visibleTop, posX, visibleBottom, _tileGridPaint);
         }
 
@@ -1055,42 +1602,158 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
             int py = t * tileSize;
             if (py > canvasH) break;
 
-            float posY = top + (py * zoom);
+            float posY = SnapStrokeCenter(top + (py * zoom), scale);
             canvas.DrawLine(visibleLeft, posY, visibleRight, posY, _tileGridPaint);
         }
     }
 
-    private void RenderSymmetryAxes(SKCanvas canvas, SKRect destRect, int canvasW, int canvasH, float zoom, bool symX, bool symY)
+    private void RenderSymmetryAxes(SKCanvas canvas, SKRect destRect, int canvasW, int canvasH, float zoom, CanvasViewModel vm, float scale)
     {
-        if (symX)
+        if (_symmetryPaint == null) return;
+
+        if (vm.ShowSymmetryX)
         {
-            float axisX = destRect.Left + ((float)canvasW / 2f * zoom);
+            float logicalX = (canvasW & 1) == 0 ? vm.SymmetryAxisX : vm.SymmetryAxisX + 0.5f;
+            float axisX = SnapStrokeCenter(destRect.Left + (logicalX * zoom), scale);
             canvas.DrawLine(axisX, destRect.Top, axisX, destRect.Bottom, _symmetryPaint);
         }
 
-        if (symY)
+        if (vm.ShowSymmetryY)
         {
-            float axisY = destRect.Top + ((float)canvasH / 2f * zoom);
+            float logicalY = (canvasH & 1) == 0 ? vm.SymmetryAxisY : vm.SymmetryAxisY + 0.5f;
+            float axisY = SnapStrokeCenter(destRect.Top + (logicalY * zoom), scale);
             canvas.DrawLine(destRect.Left, axisY, destRect.Right, axisY, _symmetryPaint);
         }
     }
 
-    private void RenderSelectionMarquee(SKCanvas canvas, SKRect destRect, float zoom, SelectionModel selection)
+    private void RenderSelectionMarquee(SKCanvas canvas, SKRect destRect, float zoom, SelectionModel selection, float scale)
     {
+        if (_selectionPaint == null) return;
+
         var b = selection.Bounds;
+        if (b.Width <= 0 || b.Height <= 0) return;
+
         int ox = selection.IsFloating ? selection.OffsetX : 0;
         int oy = selection.IsFloating ? selection.OffsetY : 0;
 
-        float selLeft = destRect.Left + ((b.Left + ox) * zoom);
-        float selTop = destRect.Top + ((b.Top + oy) * zoom);
-        float selRight = destRect.Left + ((b.Right + ox) * zoom);
-        float selBottom = destRect.Top + ((b.Bottom + oy) * zoom);
+        if (selection.Mask == null || selection.Mask.Length != b.Width * b.Height)
+        {
+            float selLeft = SnapStrokeCenter(destRect.Left + ((b.Left + ox) * zoom), scale);
+            float selTop = SnapStrokeCenter(destRect.Top + ((b.Top + oy) * zoom), scale);
+            float selRight = SnapStrokeCenter(destRect.Left + ((b.Right + ox) * zoom), scale);
+            float selBottom = SnapStrokeCenter(destRect.Top + ((b.Bottom + oy) * zoom), scale);
 
-        canvas.DrawRect(new SKRect(selLeft, selTop, selRight, selBottom), _selectionPaint);
+            canvas.DrawRect(new SKRect(selLeft, selTop, selRight, selBottom), _selectionPaint);
+            return;
+        }
+
+        _selectionMarqueePath ??= new SKPath();
+        _selectionMarqueePath.Rewind();
+
+        int w = b.Width;
+        int h = b.Height;
+        var mask = selection.Mask;
+        float originX = destRect.Left + ((b.Left + ox) * zoom);
+        float originY = destRect.Top + ((b.Top + oy) * zoom);
+
+        // Merge horizontal boundary edges per row
+        for (int y = 0; y < h; y++)
+        {
+            int rowOffset = y * w;
+            float pyTop = SnapStrokeCenter(originY + (y * zoom), scale);
+            float pyBottom = SnapStrokeCenter(originY + ((y + 1) * zoom), scale);
+
+            int x = 0;
+            while (x < w)
+            {
+                if (mask[rowOffset + x] && (y == 0 || !mask[(y - 1) * w + x]))
+                {
+                    int startX = x;
+                    while (x < w && mask[rowOffset + x] && (y == 0 || !mask[(y - 1) * w + x]))
+                    {
+                        x++;
+                    }
+                    _selectionMarqueePath.MoveTo(SnapStrokeCenter(originX + (startX * zoom), scale), pyTop);
+                    _selectionMarqueePath.LineTo(SnapStrokeCenter(originX + (x * zoom), scale), pyTop);
+                }
+                else
+                {
+                    x++;
+                }
+            }
+
+            x = 0;
+            while (x < w)
+            {
+                if (mask[rowOffset + x] && (y == h - 1 || !mask[(y + 1) * w + x]))
+                {
+                    int startX = x;
+                    while (x < w && mask[rowOffset + x] && (y == h - 1 || !mask[(y + 1) * w + x]))
+                    {
+                        x++;
+                    }
+                    _selectionMarqueePath.MoveTo(SnapStrokeCenter(originX + (startX * zoom), scale), pyBottom);
+                    _selectionMarqueePath.LineTo(SnapStrokeCenter(originX + (x * zoom), scale), pyBottom);
+                }
+                else
+                {
+                    x++;
+                }
+            }
+        }
+
+        // Merge vertical boundary edges per column
+        for (int x = 0; x < w; x++)
+        {
+            float pxLeft = SnapStrokeCenter(originX + (x * zoom), scale);
+            float pxRight = SnapStrokeCenter(originX + ((x + 1) * zoom), scale);
+
+            int y = 0;
+            while (y < h)
+            {
+                if (mask[y * w + x] && (x == 0 || !mask[y * w + (x - 1)]))
+                {
+                    int startY = y;
+                    while (y < h && mask[y * w + x] && (x == 0 || !mask[y * w + (x - 1)]))
+                    {
+                        y++;
+                    }
+                    _selectionMarqueePath.MoveTo(pxLeft, SnapStrokeCenter(originY + (startY * zoom), scale));
+                    _selectionMarqueePath.LineTo(pxLeft, SnapStrokeCenter(originY + (y * zoom), scale));
+                }
+                else
+                {
+                    y++;
+                }
+            }
+
+            y = 0;
+            while (y < h)
+            {
+                if (mask[y * w + x] && (x == w - 1 || !mask[y * w + (x + 1)]))
+                {
+                    int startY = y;
+                    while (y < h && mask[y * w + x] && (x == w - 1 || !mask[y * w + (x + 1)]))
+                    {
+                        y++;
+                    }
+                    _selectionMarqueePath.MoveTo(pxRight, SnapStrokeCenter(originY + (startY * zoom), scale));
+                    _selectionMarqueePath.LineTo(pxRight, SnapStrokeCenter(originY + (y * zoom), scale));
+                }
+                else
+                {
+                    y++;
+                }
+            }
+        }
+
+        canvas.DrawPath(_selectionMarqueePath, _selectionPaint);
     }
 
-    private void RenderCursorHover(SKCanvas canvas, SKRect destRect, float zoom)
+    private void RenderCursorHover(SKCanvas canvas, SKRect destRect, float zoom, float scale)
     {
+        if (_cursorHoverPaint == null) return;
+
         int brushSize = ToolViewModel?.BrushSize ?? 1;
         int half = brushSize / 2;
         int startX = _currentHoverPixelX - half;
@@ -1101,97 +1764,88 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         float hoverW = brushSize * zoom;
         float hoverH = brushSize * zoom;
 
-        canvas.DrawRect(new SKRect(hoverLeft, hoverTop, hoverLeft + hoverW, hoverTop + hoverH), _cursorHoverPaint);
+        var rawRect = new SKRect(hoverLeft, hoverTop, hoverLeft + hoverW, hoverTop + hoverH);
+        canvas.DrawRect(SnapRectStrokeToDevicePixel(rawRect, scale), _cursorHoverPaint);
     }
 
-    private void RenderToolPreview(SKCanvas canvas, SKRect destRect, float zoom)
+    private void RenderToolPreview(SKCanvas canvas, SKRect destRect, int canvasW, int canvasH, float zoom)
     {
-        if (!_isDrawing || ToolViewModel == null || PaletteViewModel == null) return;
+        if (ToolViewModel == null || _toolContext == null || _previewFillPaint == null) return;
 
-        var color = ToolViewModel.ActiveTool == CanvasToolType.Eraser
-            ? SKColors.Transparent
-            : PaletteViewModel.PrimaryColor.ToSKColor();
-
-        _previewStrokePaint.Color = new SKColor(color.Red, color.Green, color.Blue, 180);
-        _previewFillPaint.Color = new SKColor(color.Red, color.Green, color.Blue, 120);
-
-        switch (ToolViewModel.ActiveTool)
+        ITool? activeTool = _activeGestureTool;
+        if (activeTool == null)
         {
-            case CanvasToolType.Line:
-                float x1 = destRect.Left + ((_strokeStartPixelX + 0.5f) * zoom);
-                float y1 = destRect.Top + ((_strokeStartPixelY + 0.5f) * zoom);
-                float x2 = destRect.Left + ((_currentHoverPixelX + 0.5f) * zoom);
-                float y2 = destRect.Top + ((_currentHoverPixelY + 0.5f) * zoom);
-                _previewStrokePaint.StrokeWidth = Math.Max(1f, ToolViewModel.BrushSize * zoom);
-                canvas.DrawLine(x1, y1, x2, y2, _previewStrokePaint);
-                break;
-
-            case CanvasToolType.Rectangle:
-                int rx0 = Math.Min(_strokeStartPixelX, _currentHoverPixelX);
-                int ry0 = Math.Min(_strokeStartPixelY, _currentHoverPixelY);
-                int rx1 = Math.Max(_strokeStartPixelX, _currentHoverPixelX) + 1;
-                int ry1 = Math.Max(_strokeStartPixelY, _currentHoverPixelY) + 1;
-                var rect = new SKRect(
-                    destRect.Left + (rx0 * zoom),
-                    destRect.Top + (ry0 * zoom),
-                    destRect.Left + (rx1 * zoom),
-                    destRect.Top + (ry1 * zoom));
-
-                if (ToolViewModel.IsShapeFilled)
-                {
-                    canvas.DrawRect(rect, _previewFillPaint);
-                }
-                canvas.DrawRect(rect, _previewStrokePaint);
-                break;
-
-            case CanvasToolType.Ellipse:
-                int ex0 = Math.Min(_strokeStartPixelX, _currentHoverPixelX);
-                int ey0 = Math.Min(_strokeStartPixelY, _currentHoverPixelY);
-                int ex1 = Math.Max(_strokeStartPixelX, _currentHoverPixelX) + 1;
-                int ey1 = Math.Max(_strokeStartPixelY, _currentHoverPixelY) + 1;
-                var oval = new SKRect(
-                    destRect.Left + (ex0 * zoom),
-                    destRect.Top + (ey0 * zoom),
-                    destRect.Left + (ex1 * zoom),
-                    destRect.Top + (ey1 * zoom));
-
-                if (ToolViewModel.IsShapeFilled)
-                {
-                    canvas.DrawOval(oval, _previewFillPaint);
-                }
-                canvas.DrawOval(oval, _previewStrokePaint);
-                break;
-
-            case CanvasToolType.Gradient:
-                float gx1 = destRect.Left + ((_strokeStartPixelX + 0.5f) * zoom);
-                float gy1 = destRect.Top + ((_strokeStartPixelY + 0.5f) * zoom);
-                float gx2 = destRect.Left + ((_currentHoverPixelX + 0.5f) * zoom);
-                float gy2 = destRect.Top + ((_currentHoverPixelY + 0.5f) * zoom);
-                _previewStrokePaint.StrokeWidth = 2f;
-                canvas.DrawLine(gx1, gy1, gx2, gy2, _previewStrokePaint);
-                if (ToolViewModel.GradientType == GradientType.Radial)
-                {
-                    float rad = MathF.Sqrt((gx2 - gx1) * (gx2 - gx1) + (gy2 - gy1) * (gy2 - gy1));
-                    canvas.DrawCircle(gx1, gy1, rad, _previewStrokePaint);
-                }
-                break;
-
-            case CanvasToolType.Selection:
-                int sx0 = Math.Min(_strokeStartPixelX, _currentHoverPixelX);
-                int sy0 = Math.Min(_strokeStartPixelY, _currentHoverPixelY);
-                int sx1 = Math.Max(_strokeStartPixelX, _currentHoverPixelX) + 1;
-                int sy1 = Math.Max(_strokeStartPixelY, _currentHoverPixelY) + 1;
-                var selRect = new SKRect(
-                    destRect.Left + (sx0 * zoom),
-                    destRect.Top + (sy0 * zoom),
-                    destRect.Left + (sx1 * zoom),
-                    destRect.Top + (sy1 * zoom));
-                canvas.DrawRect(selRect, _selectionPaint);
-                break;
+            ToolViewModel.Tools.TryGetValue(ToolViewModel.ActiveTool, out activeTool);
         }
+
+        if (activeTool == null) return;
+
+        var previewPixels = activeTool.GetPreviewPixels(_toolContext);
+        if (previewPixels.Count == 0 &&
+            CanvasViewModel?.Selection.IsFloating == true &&
+            ToolViewModel.ActiveTool != CanvasToolType.Selection &&
+            ToolViewModel.ActiveTool != CanvasToolType.Transform &&
+            ToolViewModel.Tools.TryGetValue(CanvasToolType.Selection, out var selectionTool))
+        {
+            previewPixels = selectionTool.GetPreviewPixels(_toolContext);
+        }
+
+        int count = previewPixels.Count;
+        if (count == 0) return;
+
+        if (count <= 1024)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var (px, py, color) = previewPixels[i];
+                if (color.A == 0) continue;
+
+                _previewFillPaint.Color = new SKColor(color.R, color.G, color.B, color.A);
+                float left = destRect.Left + (px * zoom);
+                float top = destRect.Top + (py * zoom);
+                canvas.DrawRect(new SKRect(left, top, left + zoom, top + zoom), _previewFillPaint);
+            }
+            return;
+        }
+
+        // Batch large previews (e.g., full-canvas GradientTool) into a reusable SKBitmap
+        int total = canvasW * canvasH;
+        if (total <= 0) return;
+
+        if (_toolPreviewBitmap == null || _toolPreviewBitmap.Width != canvasW || _toolPreviewBitmap.Height != canvasH)
+        {
+            _toolPreviewBitmap?.Dispose();
+            _toolPreviewBitmap = new SKBitmap(canvasW, canvasH, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+            _toolPreviewPixels = new PixelColor[total];
+        }
+        else if (_toolPreviewPixels == null || _toolPreviewPixels.Length != total)
+        {
+            _toolPreviewPixels = new PixelColor[total];
+        }
+
+        Array.Clear(_toolPreviewPixels, 0, total);
+        for (int i = 0; i < count; i++)
+        {
+            var (px, py, color) = previewPixels[i];
+            if ((uint)px < (uint)canvasW && (uint)py < (uint)canvasH)
+            {
+                _toolPreviewPixels[py * canvasW + px] = color;
+            }
+        }
+
+        long byteCount = (long)total * 4;
+        unsafe
+        {
+            fixed (PixelColor* src = _toolPreviewPixels)
+            {
+                Buffer.MemoryCopy(src, (void*)_toolPreviewBitmap.GetPixels(), byteCount, byteCount);
+            }
+        }
+        _toolPreviewBitmap.NotifyPixelsChanged();
+        canvas.DrawBitmap(_toolPreviewBitmap, destRect, _bitmapPaint);
     }
 
-    #region Input Event Handling
+    #region Input Event Handling & Tool Routing
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
@@ -1212,8 +1866,9 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
             float canvasX = (mouseX - _panX) / oldZoom;
             float canvasY = (mouseY - _panY) / oldZoom;
 
-            _panX = mouseX - (canvasX * newZoom);
-            _panY = mouseY - (canvasY * newZoom);
+            float scale = GetRenderScale();
+            _panX = SnapToDevicePixel(mouseX - (canvasX * newZoom), scale);
+            _panY = SnapToDevicePixel(mouseY - (canvasY * newZoom), scale);
 
             CanvasViewModel.Zoom = newZoom;
             InvalidateVisual();
@@ -1250,70 +1905,98 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         // Middle button or Space+LeftDrag = Pan
         if (point.Properties.IsMiddleButtonPressed || (_isSpacePressed && point.Properties.IsLeftButtonPressed))
         {
+            if (_isDrawing)
+            {
+                CancelActiveTool();
+            }
+
             _isPanning = true;
-            Cursor = PanHandCursor;
+            SetCursorSafe(PanHandCursor);
             e.Pointer.Capture(this);
             e.Handled = true;
             return;
         }
 
-        if (ToolViewModel?.ActiveTool == CanvasToolType.Transform && CanvasViewModel != null && ToolViewModel.ToolContext != null)
+        bool isLeft = point.Properties.IsLeftButtonPressed;
+        bool isRight = point.Properties.IsRightButtonPressed;
+        if (!isLeft && !isRight)
         {
-            if (point.Properties.IsLeftButtonPressed)
-            {
-                float canvasX = (float)((point.Position.X - _panX) / CanvasViewModel.Zoom);
-                float canvasY = (float)((point.Position.Y - _panY) / CanvasViewModel.Zoom);
-
-                e.Pointer.Capture(this);
-                _isDrawing = true;
-                ToolViewModel.TransformTool.OnPointerDown(ToolViewModel.ToolContext, (int)MathF.Round(canvasX), (int)MathF.Round(canvasY));
-                InvalidateVisual();
-                e.Handled = true;
-                return;
-            }
+            return;
         }
 
-        if (point.Properties.IsLeftButtonPressed || point.Properties.IsRightButtonPressed)
+        // Mid-gesture cancel: pressing the opposite mouse button during an active drag cancels the gesture cleanly
+        if (_isDrawing)
         {
-            var (px, py, isInside) = ScreenToCanvasPixel(point.Position);
-            if (!isInside || CanvasViewModel == null || ToolViewModel == null || PaletteViewModel == null)
+            CancelActiveTool();
+            e.Pointer.Capture(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (CanvasViewModel == null || ToolViewModel == null)
+        {
+            return;
+        }
+
+        if (!ToolViewModel.Tools.TryGetValue(ToolViewModel.ActiveTool, out var activeTool))
+        {
+            return;
+        }
+
+        if (ToolViewModel.ActiveTool == CanvasToolType.Transform)
+        {
+            if (!isLeft)
             {
                 return;
             }
 
-            e.Pointer.Capture(this);
+            var ctx = SyncToolContext();
+            if (ctx == null) return;
+
+            var (tx, ty) = ScreenToTransformCoord(point.Position);
             _isDrawing = true;
-            _strokeSteps.Clear();
-
-            _strokeStabilizer.Strength = ToolViewModel.StabilizerStrength;
-            _strokeStabilizer.Reset();
-            if (_strokeStabilizer.Strength > 0)
-            {
-                (px, py) = _strokeStabilizer.Process(px, py);
-                if (IsTiledMode)
-                {
-                    int cw = CanvasViewModel.CanvasWidth;
-                    int ch = CanvasViewModel.CanvasHeight;
-                    px = (px % cw + cw) % cw;
-                    py = (py % ch + ch) % ch;
-                }
-            }
-
-            _strokeStartPixelX = px;
-            _strokeStartPixelY = py;
-            _lastDrawnPixelX = px;
-            _lastDrawnPixelY = py;
-            _activeStrokeDeltas.Clear();
-            _touchedPixelKeys.Clear();
-
-            var drawColor = point.Properties.IsRightButtonPressed
-                ? PaletteViewModel.SecondaryColor
-                : PaletteViewModel.PrimaryColor;
-
-            ExecuteToolPointerDown(px, py, drawColor);
+            _strokeIsPrimary = true;
+            _activeGestureTool = activeTool;
+            e.Pointer.Capture(this);
+            activeTool.OnPointerDown(ctx, tx, ty);
             InvalidateVisual();
             e.Handled = true;
+            return;
         }
+
+        var (px, py, isInside) = ScreenToCanvasPixel(point.Position);
+        if (!isInside)
+        {
+            return;
+        }
+
+        bool swapColors = !isLeft && activeTool is not (ShadeBrushTool or SprayBrushTool or EyedropperTool);
+        var toolCtx = SyncToolContext(useSecondaryAsPrimary: swapColors);
+        if (toolCtx == null)
+        {
+            return;
+        }
+
+        _isDrawing = true;
+        _strokeIsPrimary = isLeft;
+        _activeGestureTool = activeTool;
+        e.Pointer.Capture(this);
+
+        if (activeTool is ShadeBrushTool shadeBrush)
+        {
+            shadeBrush.OnPointerDown(toolCtx, px, py, isLeft);
+        }
+        else if (activeTool is SprayBrushTool sprayBrush)
+        {
+            sprayBrush.OnPointerDown(toolCtx, px, py, isLeft);
+        }
+        else
+        {
+            activeTool.OnPointerDown(toolCtx, px, py);
+        }
+
+        InvalidateVisual();
+        e.Handled = true;
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -1333,22 +2016,32 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
             return;
         }
 
-        if (ToolViewModel?.ActiveTool == CanvasToolType.Transform && CanvasViewModel != null && ToolViewModel.ToolContext != null)
+        if (ToolViewModel?.ActiveTool == CanvasToolType.Transform && CanvasViewModel != null)
         {
-            float canvasX = (float)((pos.X - _panX) / CanvasViewModel.Zoom);
-            float canvasY = (float)((pos.Y - _panY) / CanvasViewModel.Zoom);
-
-            ToolViewModel.TransformTool.OnPointerMove(ToolViewModel.ToolContext, (int)MathF.Round(canvasX), (int)MathF.Round(canvasY));
-            UpdateTransformCursor(ToolViewModel.TransformTool.HoveredHandle);
-            InvalidateVisual();
-            if (_isDrawing)
+            var transformCtx = SyncToolContext();
+            if (transformCtx != null)
             {
-                e.Handled = true;
-                return;
+                var (tx, ty) = ScreenToTransformCoord(pos);
+                var prevHandle = ToolViewModel.TransformTool.HoveredHandle;
+                ToolViewModel.TransformTool.OnPointerMove(transformCtx, tx, ty);
+                UpdateTransformCursor(ToolViewModel.TransformTool.HoveredHandle);
+
+                if (_isDrawing)
+                {
+                    InvalidateVisual();
+                    e.Handled = true;
+                    return;
+                }
+
+                if (ToolViewModel.TransformTool.HoveredHandle != prevHandle)
+                {
+                    InvalidateVisual();
+                }
             }
         }
 
         var (px, py, isInside) = ScreenToCanvasPixel(pos);
+        bool hoverChanged = px != _currentHoverPixelX || py != _currentHoverPixelY || isInside != _isHovering;
         _currentHoverPixelX = px;
         _currentHoverPixelY = py;
         _isHovering = isInside;
@@ -1359,29 +2052,21 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
 
         CanvasViewModel?.UpdateCursor(px, py, isInside, hoveredColor);
 
-        if (_isDrawing && isInside && ToolViewModel != null && PaletteViewModel != null)
+        if (_isDrawing && _activeGestureTool != null && ToolViewModel != null)
         {
-            if (_strokeStabilizer.Strength > 0)
+            bool swapColors = !_strokeIsPrimary && _activeGestureTool is not (ShadeBrushTool or SprayBrushTool or EyedropperTool);
+            var ctx = SyncToolContext(useSecondaryAsPrimary: swapColors);
+            if (ctx != null)
             {
-                (px, py) = _strokeStabilizer.Process(px, py);
-                if (IsTiledMode && CanvasViewModel != null)
+                _activeGestureTool.OnPointerMove(ctx, px, py);
+                if (hoverChanged)
                 {
-                    int cw = CanvasViewModel.CanvasWidth;
-                    int ch = CanvasViewModel.CanvasHeight;
-                    px = (px % cw + cw) % cw;
-                    py = (py % ch + ch) % ch;
+                    InvalidateVisual();
                 }
             }
-
-            var pointerProps = e.GetCurrentPoint(this).Properties;
-            var drawColor = pointerProps.IsRightButtonPressed
-                ? PaletteViewModel.SecondaryColor
-                : PaletteViewModel.PrimaryColor;
-
-            ExecuteToolPointerMove(px, py, drawColor);
-            InvalidateVisual();
+            e.Handled = true;
         }
-        else
+        else if (hoverChanged)
         {
             InvalidateVisual();
         }
@@ -1394,53 +2079,65 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         if (_isPanning)
         {
             _isPanning = false;
-            Cursor = _isSpacePressed ? PanHandCursor : Cursor.Default;
+            float scale = GetRenderScale();
+            _panX = SnapToDevicePixel(_panX, scale);
+            _panY = SnapToDevicePixel(_panY, scale);
+            SetCursorSafe(_isSpacePressed ? PanHandCursor : Cursor.Default);
             e.Pointer.Capture(null);
+            InvalidateVisual();
             e.Handled = true;
             return;
         }
 
-        if (ToolViewModel?.ActiveTool == CanvasToolType.Transform && CanvasViewModel != null && ToolViewModel.ToolContext != null)
+        if (_isDrawing && _activeGestureTool != null)
         {
-            if (_isDrawing)
+            var tool = _activeGestureTool;
+            bool swapColors = !_strokeIsPrimary && tool is not (ShadeBrushTool or SprayBrushTool or EyedropperTool);
+            _isDrawing = false;
+            _activeGestureTool = null;
+            e.Pointer.Capture(null);
+
+            var ctx = SyncToolContext(useSecondaryAsPrimary: swapColors);
+            if (ctx != null)
             {
-                _isDrawing = false;
-                e.Pointer.Capture(null);
+                if (tool is TransformTool)
+                {
+                    var (tx, ty) = ScreenToTransformCoord(e.GetPosition(this));
+                    tool.OnPointerUp(ctx, tx, ty);
+                }
+                else
+                {
+                    var (px, py, _) = ScreenToCanvasPixel(e.GetPosition(this));
+                    tool.OnPointerUp(ctx, px, py);
+                }
 
-                var pos = e.GetPosition(this);
-                float canvasX = (float)((pos.X - _panX) / CanvasViewModel.Zoom);
-                float canvasY = (float)((pos.Y - _panY) / CanvasViewModel.Zoom);
-
-                ToolViewModel.TransformTool.OnPointerUp(ToolViewModel.ToolContext, (int)MathF.Round(canvasX), (int)MathF.Round(canvasY));
-                InvalidateVisual();
-                e.Handled = true;
-                return;
+                if (swapColors)
+                {
+                    SyncToolContext(useSecondaryAsPrimary: false);
+                }
             }
+
+            MarkCompositeDirty();
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+
+        if (_isPanning)
+        {
+            _isPanning = false;
+            SetCursorSafe(_isSpacePressed ? PanHandCursor : Cursor.Default);
         }
 
         if (_isDrawing)
         {
-            _isDrawing = false;
-            e.Pointer.Capture(null);
-
-            var (px, py, _) = ScreenToCanvasPixel(e.GetPosition(this));
-            if (_strokeStabilizer.Strength > 0)
-            {
-                (px, py) = _strokeStabilizer.Process(px, py);
-                if (IsTiledMode && CanvasViewModel != null)
-                {
-                    int cw = CanvasViewModel.CanvasWidth;
-                    int ch = CanvasViewModel.CanvasHeight;
-                    px = (px % cw + cw) % cw;
-                    py = (py % ch + ch) % ch;
-                }
-            }
-
-            ExecuteToolPointerUp(px, py);
-            _strokeSteps.Clear();
-            InvalidateVisual();
-            e.Handled = true;
+            CancelActiveTool();
         }
+
+        e.Handled = true;
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -1455,12 +2152,19 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
             if (ToolViewModel?.TransformTool != null) ToolViewModel.TransformTool.IsCtrlDown = true;
         }
 
+        if (_isDrawing && (e.Key == Key.Escape || e.PhysicalKey == PhysicalKey.Escape))
+        {
+            CancelActiveTool();
+            e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Space || e.PhysicalKey == PhysicalKey.Space)
         {
             _isSpacePressed = true;
             if (!_isDrawing)
             {
-                Cursor = PanHandCursor;
+                SetCursorSafe(PanHandCursor);
             }
         }
     }
@@ -1482,641 +2186,231 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
             _isSpacePressed = false;
             if (!_isPanning)
             {
-                Cursor = Cursor.Default;
+                SetCursorSafe(Cursor.Default);
             }
         }
     }
 
     #endregion
 
-    #region Tool Execution Logic
+    #region Tool Context Synchronization & Helpers
 
-    private void ExecuteToolPointerDown(int px, int py, PixelColor drawColor)
+    private ToolContext? SyncToolContext(bool useSecondaryAsPrimary = false)
     {
-        if (ToolViewModel == null || CanvasViewModel?.Canvas.ActiveLayer == null) return;
-        var layer = CanvasViewModel.Canvas.ActiveLayer;
-
-        switch (ToolViewModel.ActiveTool)
+        var canvas = CanvasViewModel?.Canvas;
+        if (canvas == null || ToolViewModel == null)
         {
-            case CanvasToolType.Pencil:
-            case CanvasToolType.DitherBrush:
-            case CanvasToolType.PatternBrush:
-                DrawFreehandStep(layer, px, py, drawColor);
-                MarkCompositeDirty();
-                break;
+            return null;
+        }
 
-            case CanvasToolType.Eraser:
-                DrawFreehandStep(layer, px, py, PixelColor.Transparent);
-                MarkCompositeDirty();
-                break;
+        var activeLayer = canvas.ActiveLayer ?? (canvas.Layers.Count > 0 ? canvas.Layers[0] : null);
+        if (activeLayer == null)
+        {
+            return null;
+        }
 
-            case CanvasToolType.Fill:
-                var targetColor = layer.GetPixel(px, py);
-                FloodFill(layer, px, py, targetColor, drawColor);
-                if (_activeStrokeDeltas.Count > 0 && HistoryViewModel != null)
-                {
-                    string desc = ToolViewModel.FillContiguous ? "Flood Fill" : "Replace Color";
-                    var cmd = new DrawPixelsCommand(layer, _activeStrokeDeltas.ToArray(), desc);
-                    HistoryViewModel.Service.ExecuteCommand(cmd);
-                    _activeStrokeDeltas.Clear();
-                }
-                MarkCompositeDirty();
-                break;
+        if (_toolContext == null)
+        {
+            _toolContext = new ToolContext(
+                canvas,
+                activeLayer,
+                HistoryViewModel?.Service,
+                PaletteViewModel?.PrimaryColor,
+                PaletteViewModel?.SecondaryColor,
+                CanvasViewModel!.ShowSymmetryX,
+                CanvasViewModel.ShowSymmetryY,
+                CanvasViewModel.SymmetryAxisX,
+                CanvasViewModel.SymmetryAxisY,
+                CanvasViewModel.Selection,
+                ToolViewModel.IsPixelPerfect,
+                ToolViewModel.SprayRadius,
+                ToolViewModel.SprayDensity,
+                ToolViewModel.ActiveColorRamp);
+            _toolContext.PrimaryColorChanged += OnToolContextPrimaryColorChanged;
+        }
 
-            case CanvasToolType.MagicWand:
-                ExecuteMagicWand(layer, px, py);
-                MarkCompositeDirty();
-                break;
+        _isSyncingToolContext = true;
+        try
+        {
+            _toolContext.Canvas = canvas;
+            _toolContext.ActiveLayer = activeLayer;
+            if (HistoryViewModel != null)
+            {
+                _toolContext.History = HistoryViewModel.Service;
+            }
+            _toolContext.Selection = CanvasViewModel!.Selection;
+            _toolContext.SymmetryX = CanvasViewModel.ShowSymmetryX;
+            _toolContext.SymmetryY = CanvasViewModel.ShowSymmetryY;
+            _toolContext.SymmetryAxisX = CanvasViewModel.SymmetryAxisX;
+            _toolContext.SymmetryAxisY = CanvasViewModel.SymmetryAxisY;
+            _toolContext.ActiveDitherPattern = ToolViewModel.SelectedDitherPattern;
+            _toolContext.FillTolerance = (int)(ToolViewModel.FillTolerance * 2.55f);
+            _toolContext.FillContiguous = ToolViewModel.FillContiguous;
+            _toolContext.IsPixelPerfect = ToolViewModel.IsPixelPerfect;
+            _toolContext.SprayRadius = ToolViewModel.SprayRadius;
+            _toolContext.SprayDensity = ToolViewModel.SprayDensity;
+            _toolContext.ActiveColorRamp = ToolViewModel.ActiveColorRamp;
 
-            case CanvasToolType.Eyedropper:
-                var picked = layer.GetPixel(px, py);
-                if (PaletteViewModel != null)
-                {
-                    PaletteViewModel.PrimaryColor = picked;
-                }
-                if (DataContext is MainViewModel mainVm)
-                {
-                    mainVm.StatusMessage = mainVm.Loc.Format("Msg_EyedropperPicked", picked.ToHex(picked.A < 255));
-                }
-                break;
+            var primary = PaletteViewModel?.PrimaryColor ?? PixelColor.Black;
+            var secondary = PaletteViewModel?.SecondaryColor ?? PixelColor.White;
+            if (useSecondaryAsPrimary)
+            {
+                _toolContext.PrimaryColor = secondary;
+                _toolContext.SecondaryColor = primary;
+            }
+            else
+            {
+                _toolContext.PrimaryColor = primary;
+                _toolContext.SecondaryColor = secondary;
+            }
+        }
+        finally
+        {
+            _isSyncingToolContext = false;
+        }
 
-            case CanvasToolType.Selection:
-                if (CanvasViewModel.Selection.IsActive && CanvasViewModel.Selection.Contains(px, py))
-                {
-                    // Drag floating selection
-                }
-                break;
+        if (ToolViewModel.Tools.TryGetValue(CanvasToolType.Rectangle, out var rectObj) && rectObj is RectangleTool rectTool)
+        {
+            rectTool.IsFilled = ToolViewModel.IsShapeFilled;
+        }
+        if (ToolViewModel.Tools.TryGetValue(CanvasToolType.Ellipse, out var ellipseObj) && ellipseObj is EllipseTool ellipseTool)
+        {
+            ellipseTool.IsFilled = ToolViewModel.IsShapeFilled;
+        }
+        ToolViewModel.GradientTool.Type = ToolViewModel.GradientType;
+        ToolViewModel.GradientTool.Stops = ToolViewModel.SelectedGradientPreset?.Stops ?? Array.Empty<PixelForge.Core.Tools.GradientStop>();
+        ToolViewModel.PatternBrushTool.Pattern = ToolViewModel.SelectedPatternPreset;
+        ToolViewModel.PatternBrushTool.BrushSize = ToolViewModel.BrushSize;
+        ToolViewModel.PatternBrushTool.PixelPerfect = ToolViewModel.IsPixelPerfect;
+        ToolViewModel.PatternBrushTool.StabilizerStrength = ToolViewModel.StabilizerStrength;
+        ToolViewModel.MagicWandTool.Tolerance = _toolContext.FillTolerance;
+        ToolViewModel.MagicWandTool.Contiguous = _toolContext.FillContiguous;
+        ToolViewModel.SprayBrushTool.Radius = ToolViewModel.SprayRadius;
+        ToolViewModel.SprayBrushTool.Density = ToolViewModel.SprayDensity;
+
+        if (!ReferenceEquals(ToolViewModel.ToolContext, _toolContext))
+        {
+            ToolViewModel.ToolContext = _toolContext;
+        }
+
+        return _toolContext;
+    }
+
+    private void OnToolContextPrimaryColorChanged(PixelColor picked)
+    {
+        if (_isSyncingToolContext)
+        {
+            return;
+        }
+
+        if (PaletteViewModel != null)
+        {
+            PaletteViewModel.PrimaryColor = picked;
+        }
+
+        if (DataContext is MainViewModel mainVm)
+        {
+            mainVm.StatusMessage = mainVm.Loc.Format("Msg_EyedropperPicked", picked.ToHex(picked.A < 255));
         }
     }
 
-    private void ExecuteToolPointerMove(int px, int py, PixelColor drawColor)
+    private void CancelActiveTool()
     {
-        if (ToolViewModel == null || CanvasViewModel?.Canvas.ActiveLayer == null) return;
-        var layer = CanvasViewModel.Canvas.ActiveLayer;
+        var tool = _activeGestureTool;
+        bool swapColors = !_strokeIsPrimary && tool is not (ShadeBrushTool or SprayBrushTool or EyedropperTool);
+        _isDrawing = false;
+        _activeGestureTool = null;
 
-        switch (ToolViewModel.ActiveTool)
+        if (tool != null)
         {
-            case CanvasToolType.Pencil:
-            case CanvasToolType.DitherBrush:
-            case CanvasToolType.PatternBrush:
-                DrawFreehandLine(layer, _lastDrawnPixelX, _lastDrawnPixelY, px, py, drawColor);
-                _lastDrawnPixelX = px;
-                _lastDrawnPixelY = py;
-                MarkCompositeDirty();
-                break;
+            var ctx = SyncToolContext(useSecondaryAsPrimary: swapColors);
+            if (ctx != null)
+            {
+                tool.OnCanceled(ctx);
+            }
 
-            case CanvasToolType.Eraser:
-                DrawFreehandLine(layer, _lastDrawnPixelX, _lastDrawnPixelY, px, py, PixelColor.Transparent);
-                _lastDrawnPixelX = px;
-                _lastDrawnPixelY = py;
-                MarkCompositeDirty();
-                break;
-        }
-    }
-
-    private void ExecuteToolPointerUp(int px, int py)
-    {
-        if (ToolViewModel == null || CanvasViewModel?.Canvas.ActiveLayer == null) return;
-        var layer = CanvasViewModel.Canvas.ActiveLayer;
-        var drawColor = PaletteViewModel?.PrimaryColor ?? PixelColor.Black;
-
-        switch (ToolViewModel.ActiveTool)
-        {
-            case CanvasToolType.Pencil:
-            case CanvasToolType.Eraser:
-            case CanvasToolType.DitherBrush:
-            case CanvasToolType.PatternBrush:
-                if (_activeStrokeDeltas.Count > 0 && HistoryViewModel != null)
-                {
-                    string desc = ToolViewModel.ActiveTool switch
-                    {
-                        CanvasToolType.Pencil => "Pencil Stroke",
-                        CanvasToolType.Eraser => "Eraser Stroke",
-                        CanvasToolType.DitherBrush => "Dither Stroke",
-                        CanvasToolType.PatternBrush => "Pattern Brush Stroke",
-                        _ => "Stroke"
-                    };
-                    var cmd = new DrawPixelsCommand(layer, _activeStrokeDeltas.ToArray(), desc);
-                    HistoryViewModel.Service.ExecuteCommand(cmd);
-                    _activeStrokeDeltas.Clear();
-                    _touchedPixelKeys.Clear();
-                    _strokeSteps.Clear();
-                }
-                break;
-
-            case CanvasToolType.Line:
-                BresenhamLine(_strokeStartPixelX, _strokeStartPixelY, px, py, (x, y) =>
-                {
-                    PlotBrushWithSymmetry(layer, x, y, drawColor);
-                });
-                CommitActiveDeltas(layer, "Draw Line");
-                break;
-
-            case CanvasToolType.Rectangle:
-                PlotRectangle(layer, _strokeStartPixelX, _strokeStartPixelY, px, py, drawColor, ToolViewModel.IsShapeFilled);
-                CommitActiveDeltas(layer, "Draw Rectangle");
-                break;
-
-            case CanvasToolType.Ellipse:
-                PlotEllipse(layer, _strokeStartPixelX, _strokeStartPixelY, px, py, drawColor, ToolViewModel.IsShapeFilled);
-                CommitActiveDeltas(layer, "Draw Ellipse");
-                break;
-
-            case CanvasToolType.Gradient:
-                ApplyInteractiveGradient(layer, _strokeStartPixelX, _strokeStartPixelY, px, py);
-                CommitActiveDeltas(layer, "Gradient Fill");
-                break;
-
-            case CanvasToolType.Selection:
-                int rx0 = Math.Min(_strokeStartPixelX, px);
-                int ry0 = Math.Min(_strokeStartPixelY, py);
-                int rx1 = Math.Max(_strokeStartPixelX, px) + 1;
-                int ry1 = Math.Max(_strokeStartPixelY, py) + 1;
-                CanvasViewModel.Selection.Select(new SKRectI(rx0, ry0, rx1, ry1));
-                break;
+            if (swapColors)
+            {
+                SyncToolContext(useSecondaryAsPrimary: false);
+            }
         }
 
         MarkCompositeDirty();
     }
 
-    private void DrawFreehandLine(Layer layer, int x0, int y0, int x1, int y1, PixelColor color)
+    private float GetRenderScale(SKCanvas? canvas = null)
     {
-        int dx = Math.Abs(x1 - x0);
-        int dy = Math.Abs(y1 - y0);
-        int sx = x0 < x1 ? 1 : -1;
-        int sy = y0 < y1 ? 1 : -1;
-        int err = dx - dy;
-
-        while (true)
+        if (VisualRoot is { RenderScaling: > 0 } root)
         {
-            DrawFreehandStep(layer, x0, y0, color);
-            if (x0 == x1 && y0 == y1) break;
-            int e2 = 2 * err;
-            if (e2 > -dy)
+            return (float)root.RenderScaling;
+        }
+
+        if (canvas != null)
+        {
+            float sx = canvas.TotalMatrix.ScaleX;
+            if (sx > 0.01f && !float.IsNaN(sx) && !float.IsInfinity(sx))
             {
-                err -= dy;
-                x0 += sx;
-            }
-            if (e2 < dx)
-            {
-                err += dx;
-                y0 += sy;
+                return sx;
             }
         }
+
+        return 1.0f;
     }
 
-    private void DrawFreehandStep(Layer layer, int x, int y, PixelColor color)
+    private void GetSnappedViewportOrigin(float scale, out float panX, out float panY)
     {
-        bool pixelPerfect = (ToolViewModel?.IsPixelPerfect ?? false) && (ToolViewModel?.BrushSize == 1);
-        if (pixelPerfect)
-        {
-            if (_strokeSteps.Count >= 2)
-            {
-                var p0 = _strokeSteps[^2];
-                var p1 = _strokeSteps[^1];
-
-                if (PixelPerfectAlgorithm.IsCornerJaggie(p0.X, p0.Y, p1.X, p1.Y, x, y))
-                {
-                    RollbackStep(layer, p1);
-                    _strokeSteps.RemoveAt(_strokeSteps.Count - 1);
-                }
-            }
-        }
-
-        int deltaStart = _activeStrokeDeltas.Count;
-        PlotBrushWithSymmetry(layer, x, y, color);
-
-        if (pixelPerfect)
-        {
-            _strokeSteps.Add(new StrokeStep(x, y, deltaStart));
-        }
+        panX = SnapToDevicePixel(_panX, scale);
+        panY = SnapToDevicePixel(_panY, scale);
     }
 
-    private void RollbackStep(Layer layer, StrokeStep step)
+    internal static float SnapToDevicePixel(float dip, float scale)
     {
-        for (int i = _activeStrokeDeltas.Count - 1; i >= step.DeltaStartIndex; i--)
-        {
-            var delta = _activeStrokeDeltas[i];
-            layer.SetPixel(delta.X, delta.Y, delta.OldColor);
-            long key = ((long)delta.Y << 32) | (uint)delta.X;
-            _touchedPixelKeys.Remove(key);
-            _activeStrokeDeltas.RemoveAt(i);
-        }
+        if (scale <= 0.01f) return dip;
+        return MathF.Round(dip * scale) / scale;
     }
 
-    private void CommitActiveDeltas(Layer layer, string description)
+    internal static float SnapStrokeCenter(float dip, float scale)
     {
-        if (_activeStrokeDeltas.Count > 0 && HistoryViewModel != null)
-        {
-            var cmd = new DrawPixelsCommand(layer, _activeStrokeDeltas.ToArray(), description);
-            HistoryViewModel.Service.ExecuteCommand(cmd);
-            _activeStrokeDeltas.Clear();
-            _touchedPixelKeys.Clear();
-            _strokeSteps.Clear();
-        }
+        if (scale <= 0.01f) return dip;
+        return (MathF.Round(dip * scale) + 0.5f) / scale;
     }
 
-    private void PlotBrushWithSymmetry(Layer layer, int cx, int cy, PixelColor color)
+    private static SKRect SnapRectStrokeToDevicePixel(SKRect rect, float scale)
     {
-        int brushSize = ToolViewModel?.BrushSize ?? 1;
-        int half = brushSize / 2;
-        bool symX = CanvasViewModel?.ShowSymmetryX ?? false;
-        bool symY = CanvasViewModel?.ShowSymmetryY ?? false;
-        int w = layer.Width;
-        int h = layer.Height;
-        var pattern = ToolViewModel?.SelectedDitherPattern ?? DitherPattern.None;
-        var secondaryColor = PaletteViewModel?.SecondaryColor ?? PixelColor.White;
+        if (scale <= 0.01f) return rect;
 
-        for (int dy = -half; dy < brushSize - half; dy++)
-        {
-            for (int dx = -half; dx < brushSize - half; dx++)
-            {
-                int px = cx + dx;
-                int py = cy + dy;
+        float widthPx = (rect.Right - rect.Left) * scale;
+        float heightPx = (rect.Bottom - rect.Top) * scale;
+        float halfPx = 0.5f / scale;
 
-                if (IsTiledMode)
-                {
-                    px = (px % w + w) % w;
-                    py = (py % h + h) % h;
-                }
+        float left = widthPx >= 2f ? SnapToDevicePixel(rect.Left, scale) + halfPx : SnapStrokeCenter(rect.Left, scale);
+        float top = heightPx >= 2f ? SnapToDevicePixel(rect.Top, scale) + halfPx : SnapStrokeCenter(rect.Top, scale);
+        float right = widthPx >= 2f ? SnapToDevicePixel(rect.Right, scale) - halfPx : SnapStrokeCenter(rect.Right, scale);
+        float bottom = heightPx >= 2f ? SnapToDevicePixel(rect.Bottom, scale) - halfPx : SnapStrokeCenter(rect.Bottom, scale);
 
-                PlotSinglePixel(layer, px, py, color, secondaryColor, pattern);
-
-                if (symX)
-                {
-                    int mx = (w - 1) - px;
-                    PlotSinglePixel(layer, mx, py, color, secondaryColor, pattern);
-                }
-
-                if (symY)
-                {
-                    int my = (h - 1) - py;
-                    PlotSinglePixel(layer, px, my, color, secondaryColor, pattern);
-                }
-
-                if (symX && symY)
-                {
-                    int mx = (w - 1) - px;
-                    int my = (h - 1) - py;
-                    PlotSinglePixel(layer, mx, my, color, secondaryColor, pattern);
-                }
-            }
-        }
+        return new SKRect(left, top, right, bottom);
     }
 
-    private void PlotSinglePixel(Layer layer, int x, int y, PixelColor primaryColor, PixelColor secondaryColor, DitherPattern pattern)
+    private (int X, int Y) ScreenToTransformCoord(Point screenPos)
     {
-        if (IsTiledMode)
-        {
-            x = (x % layer.Width + layer.Width) % layer.Width;
-            y = (y % layer.Height + layer.Height) % layer.Height;
-        }
+        if (CanvasViewModel == null) return (0, 0);
 
-        var selection = CanvasViewModel?.Selection;
-        if (selection != null && selection.IsActive && !selection.Contains(x, y))
-        {
-            return;
-        }
-
-        PixelColor finalColor = primaryColor;
-        if (ToolViewModel?.ActiveTool == CanvasToolType.Eraser)
-        {
-            finalColor = PixelColor.Transparent;
-        }
-        else if (ToolViewModel?.ActiveTool == CanvasToolType.PatternBrush)
-        {
-            var patternPreset = ToolViewModel.SelectedPatternPreset;
-            if (!patternPreset.IsPixelSet(x, y))
-            {
-                return;
-            }
-            finalColor = primaryColor;
-        }
-        else if (pattern != DitherPattern.None)
-        {
-            finalColor = DitherHelper.EvaluateDitherColor(x, y, primaryColor, secondaryColor, pattern);
-        }
-
-        ApplyPixel(layer, x, y, finalColor);
-    }
-
-    private void ApplyPixel(Layer layer, int x, int y, PixelColor newColor)
-    {
-        int targetX = x;
-        int targetY = y;
-        if (IsTiledMode)
-        {
-            targetX = (x % layer.Width + layer.Width) % layer.Width;
-            targetY = (y % layer.Height + layer.Height) % layer.Height;
-        }
-        else if ((uint)x >= (uint)layer.Width || (uint)y >= (uint)layer.Height)
-        {
-            return;
-        }
-
-        long key = ((long)targetY << 32) | (uint)targetX;
-        var oldColor = layer.GetPixel(targetX, targetY);
-
-        if (_touchedPixelKeys.Add(key))
-        {
-            _activeStrokeDeltas.Add(new PixelDelta(targetX, targetY, oldColor, newColor));
-        }
-
-        layer.SetPixel(targetX, targetY, newColor);
-    }
-
-    private void ExecuteMagicWand(Layer layer, int px, int py)
-    {
-        if (CanvasViewModel == null || ToolViewModel == null) return;
-
-        int tolerance = (int)(ToolViewModel.FillTolerance * 2.55f);
-        bool contiguous = ToolViewModel.FillContiguous;
-        bool symX = CanvasViewModel.ShowSymmetryX;
-        bool symY = CanvasViewModel.ShowSymmetryY;
-
-        var seeds = new List<(int X, int Y)>(4) { (px, py) };
-        if (symX)
-        {
-            seeds.Add(((layer.Width - 1) - px, py));
-        }
-        if (symY)
-        {
-            seeds.Add((px, (layer.Height - 1) - py));
-        }
-        if (symX && symY)
-        {
-            seeds.Add(((layer.Width - 1) - px, (layer.Height - 1) - py));
-        }
-
-        var wand = ToolViewModel.MagicWandTool;
-        wand.Select(layer, seeds, tolerance, contiguous, CanvasViewModel.Selection);
-    }
-
-    private void FloodFill(Layer layer, int startX, int startY, PixelColor targetColor, PixelColor replacementColor)
-    {
-        int tolerance = ToolViewModel != null ? (int)(ToolViewModel.FillTolerance * 2.55f) : 0;
-        bool contiguous = ToolViewModel?.FillContiguous ?? true;
-        var pattern = ToolViewModel?.SelectedDitherPattern ?? DitherPattern.None;
-        var secondaryColor = PaletteViewModel?.SecondaryColor ?? PixelColor.White;
-        var selection = CanvasViewModel?.Selection;
-
-        if (tolerance == 0 && targetColor == replacementColor && pattern == DitherPattern.None) return;
-        int w = layer.Width;
-        int h = layer.Height;
-        if ((uint)startX >= (uint)w || (uint)startY >= (uint)h) return;
-
-        bool Matches(PixelColor c) => tolerance == 0 ? c == targetColor : PixelColor.Distance(c, targetColor) <= tolerance;
-
-        if (!contiguous)
-        {
-            int minX = selection != null && selection.IsActive ? Math.Max(0, selection.Bounds.Left) : 0;
-            int maxX = selection != null && selection.IsActive ? Math.Min(w, selection.Bounds.Right) : w;
-            int minY = selection != null && selection.IsActive ? Math.Max(0, selection.Bounds.Top) : 0;
-            int maxY = selection != null && selection.IsActive ? Math.Min(h, selection.Bounds.Bottom) : h;
-
-            for (int y = minY; y < maxY; y++)
-            {
-                for (int x = minX; x < maxX; x++)
-                {
-                    if (selection != null && selection.IsActive && !selection.Contains(x, y)) continue;
-
-                    var current = layer.GetPixel(x, y);
-                    if (Matches(current))
-                    {
-                        var finalColor = pattern != DitherPattern.None
-                            ? DitherHelper.EvaluateDitherColor(x, y, replacementColor, secondaryColor, pattern)
-                            : replacementColor;
-
-                        if (current != finalColor)
-                        {
-                            ApplyPixel(layer, x, y, finalColor);
-                        }
-                    }
-                }
-            }
-            return;
-        }
-
-        var visited = new bool[w * h];
-        var queue = new Queue<(int X, int Y)>(128);
-        queue.Enqueue((startX, startY));
-        visited[startY * w + startX] = true;
-
-        while (queue.Count > 0)
-        {
-            var (x, y) = queue.Dequeue();
-            var current = layer.GetPixel(x, y);
-            if (!Matches(current)) continue;
-
-            var finalColor = pattern != DitherPattern.None
-                ? DitherHelper.EvaluateDitherColor(x, y, replacementColor, secondaryColor, pattern)
-                : replacementColor;
-
-            if (current != finalColor)
-            {
-                ApplyPixel(layer, x, y, finalColor);
-            }
-
-            if (x > 0 && !visited[y * w + (x - 1)] && Matches(layer.GetPixel(x - 1, y)))
-            {
-                if (selection == null || !selection.IsActive || selection.Contains(x - 1, y))
-                {
-                    visited[y * w + (x - 1)] = true;
-                    queue.Enqueue((x - 1, y));
-                }
-            }
-            if (x + 1 < w && !visited[y * w + (x + 1)] && Matches(layer.GetPixel(x + 1, y)))
-            {
-                if (selection == null || !selection.IsActive || selection.Contains(x + 1, y))
-                {
-                    visited[y * w + (x + 1)] = true;
-                    queue.Enqueue((x + 1, y));
-                }
-            }
-            if (y > 0 && !visited[(y - 1) * w + x] && Matches(layer.GetPixel(x, y - 1)))
-            {
-                if (selection == null || !selection.IsActive || selection.Contains(x, y - 1))
-                {
-                    visited[(y - 1) * w + x] = true;
-                    queue.Enqueue((x, y - 1));
-                }
-            }
-            if (y + 1 < h && !visited[(y + 1) * w + x] && Matches(layer.GetPixel(x, y + 1)))
-            {
-                if (selection == null || !selection.IsActive || selection.Contains(x, y + 1))
-                {
-                    visited[(y + 1) * w + x] = true;
-                    queue.Enqueue((x, y + 1));
-                }
-            }
-        }
-    }
-
-    private void ApplyInteractiveGradient(Layer layer, int x0, int y0, int x1, int y1)
-    {
-        int w = layer.Width;
-        int h = layer.Height;
-        var selection = CanvasViewModel?.Selection;
-        int minX = selection != null && selection.IsActive ? Math.Max(0, selection.Bounds.Left) : 0;
-        int maxX = selection != null && selection.IsActive ? Math.Min(w, selection.Bounds.Right) : w;
-        int minY = selection != null && selection.IsActive ? Math.Max(0, selection.Bounds.Top) : 0;
-        int maxY = selection != null && selection.IsActive ? Math.Min(h, selection.Bounds.Bottom) : h;
-
-        float dx = x1 - x0;
-        float dy = y1 - y0;
-        float lengthSq = dx * dx + dy * dy;
-        float radius = MathF.Sqrt(lengthSq);
-        bool isRadial = ToolViewModel?.GradientType == GradientType.Radial;
-        var pattern = ToolViewModel?.SelectedDitherPattern ?? DitherPattern.None;
-        var primary = PaletteViewModel?.PrimaryColor ?? PixelColor.Black;
-        var secondary = PaletteViewModel?.SecondaryColor ?? PixelColor.White;
-
-        for (int y = minY; y < maxY; y++)
-        {
-            for (int x = minX; x < maxX; x++)
-            {
-                if (selection != null && selection.IsActive && !selection.Contains(x, y)) continue;
-
-                float t;
-                if (!isRadial)
-                {
-                    if (lengthSq <= 0.0001f) t = 0f;
-                    else
-                    {
-                        float ux = x - x0;
-                        float uy = y - y0;
-                        t = Math.Clamp((ux * dx + uy * dy) / lengthSq, 0f, 1f);
-                    }
-                }
-                else
-                {
-                    if (radius <= 0.0001f) t = 0f;
-                    else
-                    {
-                        float dist = MathF.Sqrt((x - x0) * (x - x0) + (y - y0) * (y - y0));
-                        t = Math.Clamp(dist / radius, 0f, 1f);
-                    }
-                }
-
-                PixelColor newColor;
-                if (pattern == DitherPattern.None)
-                {
-                    newColor = PixelColor.Lerp(primary, secondary, t);
-                }
-                else
-                {
-                    bool useSec = DitherHelper.ShouldPlot(x, y, pattern, t);
-                    newColor = useSec ? secondary : primary;
-                }
-
-                ApplyPixel(layer, x, y, newColor);
-            }
-        }
-    }
-
-    private void PlotRectangle(Layer layer, int x0, int y0, int x1, int y1, PixelColor color, bool fill)
-    {
-        int rx0 = Math.Min(x0, x1);
-        int ry0 = Math.Min(y0, y1);
-        int rx1 = Math.Max(x0, x1);
-        int ry1 = Math.Max(y0, y1);
-
-        if (fill)
-        {
-            for (int y = ry0; y <= ry1; y++)
-            {
-                for (int x = rx0; x <= rx1; x++)
-                {
-                    PlotBrushWithSymmetry(layer, x, y, color);
-                }
-            }
-        }
-        else
-        {
-            for (int x = rx0; x <= rx1; x++)
-            {
-                PlotBrushWithSymmetry(layer, x, ry0, color);
-                PlotBrushWithSymmetry(layer, x, ry1, color);
-            }
-            for (int y = ry0; y <= ry1; y++)
-            {
-                PlotBrushWithSymmetry(layer, rx0, y, color);
-                PlotBrushWithSymmetry(layer, rx1, y, color);
-            }
-        }
-    }
-
-    private void PlotEllipse(Layer layer, int x0, int y0, int x1, int y1, PixelColor color, bool fill)
-    {
-        int minX = Math.Min(x0, x1);
-        int maxX = Math.Max(x0, x1);
-        int minY = Math.Min(y0, y1);
-        int maxY = Math.Max(y0, y1);
-
-        float a = (maxX - minX) / 2f;
-        float b = (maxY - minY) / 2f;
-        float centerX = minX + a;
-        float centerY = minY + b;
-
-        if (a <= 0.001f || b <= 0.001f)
-        {
-            PlotBrushWithSymmetry(layer, minX, minY, color);
-            return;
-        }
-
-        for (int y = minY; y <= maxY; y++)
-        {
-            for (int x = minX; x <= maxX; x++)
-            {
-                float dx = (x - centerX) / a;
-                float dy = (y - centerY) / b;
-                float distSq = dx * dx + dy * dy;
-
-                if (fill && distSq <= 1.0f)
-                {
-                    PlotBrushWithSymmetry(layer, x, y, color);
-                }
-                else if (!fill && Math.Abs(distSq - 1.0f) <= (1f / Math.Min(a, b)))
-                {
-                    PlotBrushWithSymmetry(layer, x, y, color);
-                }
-            }
-        }
-    }
-
-    private static void BresenhamLine(int x0, int y0, int x1, int y1, Action<int, int> plot)
-    {
-        int dx = Math.Abs(x1 - x0);
-        int dy = Math.Abs(y1 - y0);
-        int sx = x0 < x1 ? 1 : -1;
-        int sy = y0 < y1 ? 1 : -1;
-        int err = dx - dy;
-
-        while (true)
-        {
-            plot(x0, y0);
-            if (x0 == x1 && y0 == y1) break;
-            int e2 = 2 * err;
-            if (e2 > -dy)
-            {
-                err -= dy;
-                x0 += sx;
-            }
-            if (e2 < dx)
-            {
-                err += dx;
-                y0 += sy;
-            }
-        }
+        float scale = GetRenderScale();
+        GetSnappedViewportOrigin(scale, out float panX, out float panY);
+        float canvasX = (float)((screenPos.X - panX) / CanvasViewModel.Zoom);
+        float canvasY = (float)((screenPos.Y - panY) / CanvasViewModel.Zoom);
+        return ((int)MathF.Round(canvasX), (int)MathF.Round(canvasY));
     }
 
     private (int X, int Y, bool IsInside) ScreenToCanvasPixel(Point screenPos)
     {
         if (CanvasViewModel == null) return (-1, -1, false);
 
+        float scale = GetRenderScale();
+        GetSnappedViewportOrigin(scale, out float panX, out float panY);
         float zoom = CanvasViewModel.Zoom;
-        int rawX = (int)Math.Floor((screenPos.X - _panX) / zoom);
-        int rawY = (int)Math.Floor((screenPos.Y - _panY) / zoom);
+        int rawX = (int)Math.Floor((screenPos.X - panX) / zoom);
+        int rawY = (int)Math.Floor((screenPos.Y - panY) / zoom);
 
         int cw = CanvasViewModel.CanvasWidth;
         int ch = CanvasViewModel.CanvasHeight;
@@ -2132,20 +2426,6 @@ public class PixelCanvasControl : Control, ICustomDrawOperation
         {
             bool isInside = rawX >= 0 && rawX < cw && rawY >= 0 && rawY < ch;
             return (rawX, rawY, isInside);
-        }
-    }
-
-    private readonly struct StrokeStep
-    {
-        public int X { get; }
-        public int Y { get; }
-        public int DeltaStartIndex { get; }
-
-        public StrokeStep(int x, int y, int deltaStartIndex)
-        {
-            X = x;
-            Y = y;
-            DeltaStartIndex = deltaStartIndex;
         }
     }
 

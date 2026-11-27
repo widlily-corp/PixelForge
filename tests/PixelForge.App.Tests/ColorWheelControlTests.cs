@@ -331,4 +331,102 @@ public class ColorWheelControlTests
         // Restore default
         loc.SetLanguage(AppLanguage.Russian);
     }
+
+    [Fact]
+    public void AlphaZeroTrap_PickingFromTransparentColorWithNonZeroRgb_PromotesAlphaToOpaque()
+    {
+        // Arrange: transparent color with non-zero RGB (e.g., alpha slider dragged to 0)
+        var wheel = new ColorWheelControl
+        {
+            SelectedColor = new PixelColor(255, 0, 0, 0)
+        };
+
+        // Act: user picks Green hue on the wheel
+        wheel.Hue = 120f;
+
+        // Assert: alpha is promoted from 0 to 255 instead of staying trapped at alpha == 0
+        wheel.SelectedColor.A.Should().Be(255);
+        wheel.SelectedColor.G.Should().Be(255);
+        wheel.SelectedColor.R.Should().Be(0);
+        wheel.SelectedColor.B.Should().Be(0);
+    }
+
+    [Fact]
+    public void AlphaZeroTrap_PickingSaturationAndValueFromTransparent_PromotesAlphaToOpaque()
+    {
+        // Arrange
+        var wheel = new ColorWheelControl
+        {
+            SelectedColor = PixelColor.Transparent
+        };
+
+        // Act
+        wheel.Saturation = 0.5f;
+        wheel.Value = 0.8f;
+
+        // Assert
+        wheel.SelectedColor.A.Should().Be(255);
+    }
+
+    [Fact]
+    public void SemiTransparentColor_ChangingHue_PreservesExistingAlpha()
+    {
+        // Arrange
+        var wheel = new ColorWheelControl
+        {
+            SelectedColor = new PixelColor(255, 0, 0, 128)
+        };
+
+        // Act
+        wheel.Hue = 240f;
+
+        // Assert
+        wheel.SelectedColor.Should().Be(new PixelColor(0, 0, 255, 128));
+    }
+
+    [Fact]
+    public void HitTestRegion_CoversRingCleanlyWithoutDeadGapsOrOutsideClicks()
+    {
+        // Arrange
+        var bounds = new Rect(0, 0, 200, 200);
+        ColorWheelControl.CalculateGeometry(
+            bounds,
+            out Point center,
+            out double rOuter,
+            out _,
+            out double rInner,
+            out double rMid,
+            out Rect svRect);
+
+        // Assert: SV box interior
+        ColorWheelControl.HitTestRegion(center, bounds).Should().Be(WheelDragMode.SaturationValue);
+        ColorWheelControl.HitTestRegion(new Point(svRect.Left + 1, svRect.Top + 1), bounds).Should().Be(WheelDragMode.SaturationValue);
+
+        // Assert: Ring boundaries & interior (no dead gaps inside [rInner, rOuter])
+        ColorWheelControl.HitTestRegion(new Point(center.X + rInner, center.Y), bounds).Should().Be(WheelDragMode.Hue);
+        ColorWheelControl.HitTestRegion(new Point(center.X + rMid, center.Y), bounds).Should().Be(WheelDragMode.Hue);
+        ColorWheelControl.HitTestRegion(new Point(center.X + rOuter, center.Y), bounds).Should().Be(WheelDragMode.Hue);
+
+        // Assert: Outside clicks (beyond rOuter) and inner gap (between SV box and rInner) return None
+        ColorWheelControl.HitTestRegion(new Point(center.X + rOuter + 1.0, center.Y), bounds).Should().Be(WheelDragMode.None);
+        ColorWheelControl.HitTestRegion(new Point(0, 0), bounds).Should().Be(WheelDragMode.None);
+        ColorWheelControl.HitTestRegion(new Point(svRect.Right + 1.0, center.Y), bounds).Should().Be(WheelDragMode.None);
+
+        // Assert: Too-small bounds return None
+        ColorWheelControl.HitTestRegion(new Point(5, 5), new Rect(0, 0, 10, 10)).Should().Be(WheelDragMode.None);
+    }
+
+    [Fact]
+    public void Arrange_UpdatesLayoutBoundsCleanly()
+    {
+        // Arrange
+        var wheel = new ColorWheelControl();
+
+        // Act
+        wheel.Measure(new Size(170, 170));
+        wheel.Arrange(new Rect(0, 0, 170, 170));
+
+        // Assert
+        wheel.Bounds.Should().Be(new Rect(0, 0, 170, 170));
+    }
 }
