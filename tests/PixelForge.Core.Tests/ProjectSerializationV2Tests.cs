@@ -331,4 +331,45 @@ public class ProjectSerializationV2Tests : IDisposable
         tag.LoopMode.Should().Be(AnimationLoopMode.Forward); // Default loop mode
         tag.RepeatCount.Should().Be(0); // Clamped to >= 0
     }
+
+    [Fact]
+    public async Task SaveAndLoad_IsAlphaLocked_RoundTripsAndDefaultsFalseForLegacyJson()
+    {
+        // Arrange
+        var filePath = Path.Combine(_tempDirectory, "alpha_lock.pxproj");
+        var canvas = new PixelCanvas(4, 4);
+        canvas.Layers[0].IsAlphaLocked = true;
+        var layer2 = canvas.AddLayer("Unlocked");
+        layer2.IsAlphaLocked = false;
+
+        var project = Project.FromCanvas(canvas);
+        await _service.SaveProjectAsync(project, filePath);
+
+        // Act
+        var loadedProject = await _service.LoadProjectAsync(filePath);
+        var loadedCanvas = loadedProject.ToCanvas();
+
+        // Assert roundtrip
+        loadedCanvas.Layers[0].IsAlphaLocked.Should().BeTrue();
+        loadedCanvas.Layers[1].IsAlphaLocked.Should().BeFalse();
+
+        // Assert backward compatibility when isAlphaLocked is omitted in JSON and name is null
+        string legacyJson = """
+        {
+            "formatVersion": 1,
+            "width": 2,
+            "height": 2,
+            "layers": [
+                {
+                    "name": null,
+                    "pixels": "AAAAAAAAAAAAAAAAAAAAAA=="
+                }
+            ]
+        }
+        """;
+        var legacyProject = JsonSerializer.Deserialize<Project>(legacyJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        var legacyCanvas = legacyProject.ToCanvas();
+        legacyCanvas.Layers[0].IsAlphaLocked.Should().BeFalse();
+        legacyCanvas.Layers[0].Name.Should().BeEmpty();
+    }
 }

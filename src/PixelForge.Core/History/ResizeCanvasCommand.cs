@@ -14,6 +14,7 @@ public class ResizeCanvasCommand : IUndoableCommand
     private readonly int _newWidth;
     private readonly int _newHeight;
     private readonly (Layer Layer, PixelColor[] OldPixels, PixelColor[] NewPixels)[] _layerSnapshots;
+    private readonly Dictionary<(Guid FrameId, Guid LayerId), (PixelColor[]? OldPixels, bool OldIsEmpty, PixelColor[] NewPixels)> _celSnapshots = new();
     private readonly Action? _onDimensionsChanged;
 
     public string Description => $"Resize Canvas to {_newWidth} × {_newHeight} px";
@@ -58,42 +59,139 @@ public class ResizeCanvasCommand : IUndoableCommand
             var layer = canvas.Layers[i];
             var oldPixels = new PixelColor[layer.Pixels.Length];
             Array.Copy(layer.Pixels, oldPixels, layer.Pixels.Length);
-
-            var newPixels = new PixelColor[_newWidth * _newHeight];
-
-            if (mode == ResizeMode.ScaleNearestNeighbor)
-            {
-                ScaleNearestNeighbor(oldPixels, _oldWidth, _oldHeight, newPixels, _newWidth, _newHeight);
-            }
-            else
-            {
-                CopyPixelsWithOffset(oldPixels, _oldWidth, _oldHeight, newPixels, _newWidth, _newHeight, ox, oy);
-            }
-
+            var newPixels = ResizeBuffer(oldPixels, _oldWidth, _oldHeight, _newWidth, _newHeight, ox, oy, mode);
             _layerSnapshots[i] = (layer, oldPixels, newPixels);
+
+            foreach (var frame in canvas.Frames)
+            {
+                if (frame.Cels.TryGetValue(layer.Id, out var cel))
+                {
+                    var celOld = new PixelColor[cel.Pixels.Length];
+                    Array.Copy(cel.Pixels, celOld, cel.Pixels.Length);
+                    var celNew = ResizeBuffer(celOld, _oldWidth, _oldHeight, _newWidth, _newHeight, ox, oy, mode);
+                    _celSnapshots[(frame.Id, layer.Id)] = (celOld, cel.IsEmpty, celNew);
+                }
+                else
+                {
+                    _celSnapshots[(frame.Id, layer.Id)] = (null, true, new PixelColor[_newWidth * _newHeight]);
+                }
+            }
         }
     }
 
     public void Execute()
     {
-        foreach (var (layer, _, newPixels) in _layerSnapshots)
-        {
-            layer.SetDimensionsAndPixels(_newWidth, _newHeight, newPixels);
-        }
-
-        _canvas.SetDimensions(_newWidth, _newHeight);
+        ApplyState(_newWidth, _newHeight, isUndo: false);
         _onDimensionsChanged?.Invoke();
     }
 
     public void Undo()
     {
-        foreach (var (layer, oldPixels, _) in _layerSnapshots)
+        ApplyState(_oldWidth, _oldHeight, isUndo: true);
+        _onDimensionsChanged?.Invoke();
+    }
+
+    private void ApplyState(int targetWidth, int targetHeight, bool isUndo)
+    {
+        var activeFrame = _canvas.CurrentFrame;
+
+        foreach (var frame in _canvas.Frames)
         {
-            layer.SetDimensionsAndPixels(_oldWidth, _oldHeight, oldPixels);
+            foreach (var (layer, layerOld, layerNew) in _layerSnapshots)
+            {
+                if (_celSnapshots.TryGetValue((frame.Id, layer.Id), out var snap))
+                {
+                    if (isUndo && snap.OldPixels == null)
+                    {
+                        frame.Cels.Remove(layer.Id);
+                        continue;
+                    }
+
+                    var source = isUndo ? snap.OldPixels! : snap.NewPixels;
+                    var buffer = new PixelColor[source.Length];
+                    Array.Copy(source, buffer, source.Length);
+
+                    if (!frame.Cels.TryGetValue(layer.Id, out var cel))
+                    {
+                        cel = new AnimationCel(layer.Id, buffer, isUndo && snap.OldIsEmpty);
+                        frame.Cels[layer.Id] = cel;
+                    }
+                    else
+                    {
+                        cel.SetPixels(buffer, isUndo && snap.OldIsEmpty);
+                    }
+
+                    if (!isUndo)
+                    {
+                        cel.UpdateIsEmpty();
+                    }
+                }
+                else
+                {
+                    var fallbackSource = isUndo ? layerOld : layerNew;
+                    var buffer = new PixelColor[fallbackSource.Length];
+                    Array.Copy(fallbackSource, buffer, fallbackSource.Length);
+
+                    if (!frame.Cels.TryGetValue(layer.Id, out var cel))
+                    {
+                        cel = new AnimationCel(layer.Id, buffer);
+                        frame.Cels[layer.Id] = cel;
+                    }
+                    else
+                    {
+                        cel.SetPixels(buffer);
+                    }
+                    cel.UpdateIsEmpty();
+                }
+            }
         }
 
-        _canvas.SetDimensions(_oldWidth, _oldHeight);
-        _onDimensionsChanged?.Invoke();
+        foreach (var (layer, layerOld, layerNew) in _layerSnapshots)
+        {
+            PixelColor[] activePixels;
+            if (activeFrame != null && activeFrame.Cels.TryGetValue(layer.Id, out var activeCel) && activeCel.Pixels.Length == targetWidth * targetHeight)
+            {
+                activePixels = activeCel.Pixels;
+            }
+            else
+            {
+                var fallbackSource = isUndo ? layerOld : layerNew;
+                activePixels = new PixelColor[fallbackSource.Length];
+                Array.Copy(fallbackSource, activePixels, fallbackSource.Length);
+            }
+
+            layer.SetDimensionsAndPixels(targetWidth, targetHeight, activePixels);
+        }
+
+        _canvas.SetDimensions(targetWidth, targetHeight);
+    }
+
+    private static PixelColor[] ResizeBuffer(
+        PixelColor[] oldPixels,
+        int oldWidth,
+        int oldHeight,
+        int newWidth,
+        int newHeight,
+        int ox,
+        int oy,
+        ResizeMode mode)
+    {
+        var newPixels = new PixelColor[newWidth * newHeight];
+        if (oldPixels.Length != oldWidth * oldHeight)
+        {
+            return newPixels;
+        }
+
+        if (mode == ResizeMode.ScaleNearestNeighbor)
+        {
+            ScaleNearestNeighbor(oldPixels, oldWidth, oldHeight, newPixels, newWidth, newHeight);
+        }
+        else
+        {
+            CopyPixelsWithOffset(oldPixels, oldWidth, oldHeight, newPixels, newWidth, newHeight, ox, oy);
+        }
+
+        return newPixels;
     }
 
     public static (int OffsetX, int OffsetY) CalculateAnchorOffset(int oldW, int oldH, int newW, int newH, CanvasAnchor anchor)

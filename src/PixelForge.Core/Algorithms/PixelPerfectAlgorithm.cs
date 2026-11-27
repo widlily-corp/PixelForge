@@ -66,9 +66,10 @@ public static class PixelPerfectAlgorithm
 
         if (stroke.Count < 3)
         {
-            for (int i = 0; i < stroke.Count; i++)
+            destination.Add(stroke[0]);
+            if (stroke.Count == 2 && stroke[1] != stroke[0])
             {
-                destination.Add(stroke[i]);
+                destination.Add(stroke[1]);
             }
             return;
         }

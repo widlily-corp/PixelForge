@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace PixelForge.Core.Models;
@@ -8,6 +10,7 @@ namespace PixelForge.Core.Models;
 /// </summary>
 public partial class PixelCanvas : ObservableObject
 {
+    private readonly HashSet<Layer> _trackedLayers = new();
     private Layer? _activeLayer;
     private int _width;
     private int _height;
@@ -123,6 +126,20 @@ public partial class PixelCanvas : ObservableObject
 
         if (oldWidth == newWidth && oldHeight == newHeight)
         {
+            if (CurrentFrame != null)
+            {
+                foreach (var layer in Layers)
+                {
+                    if (CurrentFrame.Cels.TryGetValue(layer.Id, out var cel))
+                    {
+                        if (cel.Pixels != layer.Pixels && layer.Pixels.Length == newWidth * newHeight)
+                        {
+                            cel.SetPixels(layer.Pixels, cel.IsEmpty);
+                        }
+                        cel.UpdateIsEmpty();
+                    }
+                }
+            }
             InvalidateComposite();
             return;
         }
@@ -147,6 +164,7 @@ public partial class PixelCanvas : ObservableObject
                     {
                         cel.SetPixels(layer.Pixels, cel.IsEmpty);
                     }
+                    cel.UpdateIsEmpty();
                 }
                 else if (cel.Pixels.Length != newWidth * newHeight)
                 {
@@ -347,6 +365,35 @@ public partial class PixelCanvas : ObservableObject
                 }
                 botCel.UpdateIsEmpty();
             }
+            else if (!bottomLayer.IsVisible || botOpacity <= 0f)
+            {
+                Array.Clear(botCel.Pixels, 0, botCel.Pixels.Length);
+                botCel.UpdateIsEmpty();
+            }
+            else if (botOpacity < 1.0f)
+            {
+                for (int i = 0; i < botCel.Pixels.Length; i++)
+                {
+                    var p = botCel.Pixels[i];
+                    if (p.A > 0)
+                    {
+                        botCel.Pixels[i] = new PixelColor(
+                            p.R,
+                            p.G,
+                            p.B,
+                            (byte)Math.Clamp(MathF.Round(p.A * botOpacity), 0, 255));
+                    }
+                }
+                botCel.UpdateIsEmpty();
+            }
+        }
+
+        if (CurrentFrame != null &&
+            CurrentFrame.Cels.TryGetValue(bottomLayer.Id, out var currentBotCel) &&
+            bottomLayer.Pixels != currentBotCel.Pixels &&
+            currentBotCel.Pixels.Length == Width * Height)
+        {
+            bottomLayer.SetPixelsDirect(currentBotCel.Pixels);
         }
 
         bottomLayer.Opacity = 1.0f;
@@ -501,17 +548,33 @@ public partial class PixelCanvas : ObservableObject
 
     private void HookLayerEvents(Layer layer)
     {
-        layer.PixelsChanged += OnLayerPixelsChanged;
+        if (_trackedLayers.Add(layer))
+        {
+            layer.PixelsChanged += OnLayerPixelsChanged;
+            layer.PropertyChanged += OnLayerPropertyChanged;
+        }
     }
 
     private void UnhookLayerEvents(Layer layer)
     {
-        layer.PixelsChanged -= OnLayerPixelsChanged;
+        if (_trackedLayers.Remove(layer))
+        {
+            layer.PixelsChanged -= OnLayerPixelsChanged;
+            layer.PropertyChanged -= OnLayerPropertyChanged;
+        }
     }
 
     private void OnLayerPixelsChanged()
     {
         InvalidateComposite();
+    }
+
+    private void OnLayerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(Layer.IsVisible) or nameof(Layer.Opacity))
+        {
+            InvalidateComposite();
+        }
     }
 
     /// <summary>
@@ -760,8 +823,40 @@ public partial class PixelCanvas : ObservableObject
         }
     }
 
-    private void OnLayersCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+    private void OnLayersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            foreach (var tracked in _trackedLayers.ToArray())
+            {
+                if (!Layers.Contains(tracked))
+                {
+                    UnhookLayerEvents(tracked);
+                    foreach (var frame in Frames)
+                    {
+                        frame.Cels.Remove(tracked.Id);
+                    }
+                }
+            }
+
+            foreach (var layer in Layers)
+            {
+                HookLayerEvents(layer);
+                foreach (var frame in Frames)
+                {
+                    if (!frame.Cels.ContainsKey(layer.Id))
+                    {
+                        frame.Cels[layer.Id] = frame == CurrentFrame
+                            ? new AnimationCel(layer.Id, layer.Pixels)
+                            : new AnimationCel(layer.Id, Width, Height);
+                    }
+                }
+            }
+
+            InvalidateComposite();
+            return;
+        }
+
         if (e.OldItems != null)
         {
             foreach (Layer oldLayer in e.OldItems)

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
 
 namespace PixelForge.Core.Models;
@@ -102,9 +103,13 @@ public class Project
         }
 
         var layers = new List<Layer>();
-        foreach (var layerData in Layers)
+        if (Layers != null)
         {
-            layers.Add(layerData.ToLayer(Width, Height));
+            foreach (var layerData in Layers)
+            {
+                if (layerData == null) continue;
+                layers.Add(layerData.ToLayer(Width, Height));
+            }
         }
 
         if (layers.Count == 0)
@@ -124,6 +129,7 @@ public class Project
         canvas.Frames.Clear();
         foreach (var frameData in Frames)
         {
+            if (frameData == null) continue;
             var frame = frameData.ToFrame(Width, Height);
             foreach (var layer in canvas.Layers)
             {
@@ -150,6 +156,7 @@ public class Project
         {
             foreach (var tagData in Tags)
             {
+                if (tagData == null) continue;
                 canvas.Tags.Add(tagData.ToTag());
             }
         }
@@ -178,6 +185,9 @@ public class LayerData
     [JsonPropertyName("opacity")]
     public float Opacity { get; set; } = 1.0f;
 
+    [JsonPropertyName("isAlphaLocked")]
+    public bool IsAlphaLocked { get; set; }
+
     /// <summary>
     /// Raw RGBA bytes (4 bytes per pixel) serialized as Base64 in JSON.
     /// </summary>
@@ -188,48 +198,49 @@ public class LayerData
     {
         ArgumentNullException.ThrowIfNull(layer);
 
-        var data = new LayerData
+        return new LayerData
         {
             Id = layer.Id,
             Name = layer.Name,
             IsVisible = layer.IsVisible,
             Opacity = layer.Opacity,
-            Pixels = new byte[layer.Pixels.Length * 4]
+            IsAlphaLocked = layer.IsAlphaLocked,
+            Pixels = PixelsToBytes(layer.Pixels)
         };
-
-        for (int i = 0; i < layer.Pixels.Length; i++)
-        {
-            int offset = i * 4;
-            var pixel = layer.Pixels[i];
-            data.Pixels[offset] = pixel.R;
-            data.Pixels[offset + 1] = pixel.G;
-            data.Pixels[offset + 2] = pixel.B;
-            data.Pixels[offset + 3] = pixel.A;
-        }
-
-        return data;
     }
 
     public Layer ToLayer(int width, int height)
     {
-        var pixels = new PixelColor[width * height];
-        int maxPixels = Math.Min(pixels.Length, Pixels.Length / 4);
+        var pixels = BytesToPixels(Pixels, width, height);
+        string safeName = Name ?? string.Empty;
 
-        for (int i = 0; i < maxPixels; i++)
-        {
-            int offset = i * 4;
-            pixels[i] = new PixelColor(
-                Pixels[offset],
-                Pixels[offset + 1],
-                Pixels[offset + 2],
-                Pixels[offset + 3]);
-        }
-
-        return new Layer(Name, width, height, pixels, Id)
+        return new Layer(safeName, width, height, pixels, Id)
         {
             IsVisible = IsVisible,
-            Opacity = Opacity
+            Opacity = Opacity,
+            IsAlphaLocked = IsAlphaLocked
         };
+    }
+
+    internal static byte[] PixelsToBytes(PixelColor[] pixels)
+    {
+        if (pixels.Length == 0)
+        {
+            return Array.Empty<byte>();
+        }
+
+        return MemoryMarshal.AsBytes(pixels.AsSpan()).ToArray();
+    }
+
+    internal static PixelColor[] BytesToPixels(byte[]? bytes, int width, int height)
+    {
+        var pixels = new PixelColor[width * height];
+        if (bytes != null && bytes.Length >= 4)
+        {
+            int maxPixels = Math.Min(pixels.Length, bytes.Length / 4);
+            MemoryMarshal.Cast<byte, PixelColor>(bytes.AsSpan(0, maxPixels * 4)).CopyTo(pixels);
+        }
+        return pixels;
     }
 }
 
@@ -256,43 +267,17 @@ public class CelData
 
         cel.UpdateIsEmpty();
 
-        var data = new CelData
+        return new CelData
         {
             LayerId = cel.LayerId,
             IsEmpty = cel.IsEmpty,
-            Pixels = new byte[cel.Pixels.Length * 4]
+            Pixels = LayerData.PixelsToBytes(cel.Pixels)
         };
-
-        for (int i = 0; i < cel.Pixels.Length; i++)
-        {
-            int offset = i * 4;
-            var pixel = cel.Pixels[i];
-            data.Pixels[offset] = pixel.R;
-            data.Pixels[offset + 1] = pixel.G;
-            data.Pixels[offset + 2] = pixel.B;
-            data.Pixels[offset + 3] = pixel.A;
-        }
-
-        return data;
     }
 
     public AnimationCel ToCel(int width, int height)
     {
-        var pixels = new PixelColor[width * height];
-        if (Pixels != null && Pixels.Length > 0)
-        {
-            int maxPixels = Math.Min(pixels.Length, Pixels.Length / 4);
-            for (int i = 0; i < maxPixels; i++)
-            {
-                int offset = i * 4;
-                pixels[i] = new PixelColor(
-                    Pixels[offset],
-                    Pixels[offset + 1],
-                    Pixels[offset + 2],
-                    Pixels[offset + 3]);
-            }
-        }
-
+        var pixels = LayerData.BytesToPixels(Pixels, width, height);
         return new AnimationCel(LayerId, pixels, IsEmpty);
     }
 }

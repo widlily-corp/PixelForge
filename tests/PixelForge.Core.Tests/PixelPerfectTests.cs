@@ -96,6 +96,10 @@ public class PixelPerfectTests
         // 2 points
         var two = new List<(int, int)> { (1, 1), (2, 2) };
         PixelPerfectAlgorithm.FilterStroke(two).Should().Equal([(1, 1), (2, 2)]);
+
+        // 2 duplicate points
+        var twoDup = new List<(int, int)> { (5, 5), (5, 5) };
+        PixelPerfectAlgorithm.FilterStroke(twoDup).Should().Equal([(5, 5)]);
     }
 
     [Fact]
@@ -328,6 +332,26 @@ public class PixelPerfectTests
         // Assert
         x.Should().BeGreaterThan(0f).And.BeLessThan(10f);
         y.Should().BeGreaterThan(0f).And.BeLessThan(20f);
+    }
+
+    [Fact]
+    public void StrokeStabilizer_SnapToAndFlush_BypassLagToTargetCoordinates()
+    {
+        // Arrange
+        var stabilizer = new StrokeStabilizer(10);
+        stabilizer.Process(0, 0);
+        stabilizer.Process(100, 100);
+
+        // Act
+        var flushed = stabilizer.Flush(100, 100);
+
+        // Assert
+        flushed.Should().Be((100, 100));
+        stabilizer.CurrentPosition.Should().Be((100f, 100f));
+
+        // SnapTo float
+        var snapped = stabilizer.SnapTo(25.5f, 40.25f);
+        snapped.Should().Be((25.5f, 40.25f));
     }
 
     #endregion

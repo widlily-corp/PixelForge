@@ -30,7 +30,8 @@ public partial class TileGridSettings : ObservableObject
     public static readonly SKColor DefaultGridColor = new(0, 210, 255, 65);
 
     private bool _isVisible;
-    private int _tileSize = DefaultTileSize;
+    private int _tileWidth = DefaultTileSize;
+    private int _tileHeight = DefaultTileSize;
     private SKColor _gridColor = DefaultGridColor;
 
     /// <summary>
@@ -41,14 +42,27 @@ public partial class TileGridSettings : ObservableObject
     }
 
     /// <summary>
-    /// Initializes a new instance of <see cref="TileGridSettings"/> with specified parameters.
+    /// Initializes a new instance of <see cref="TileGridSettings"/> with specified uniform square parameters.
     /// </summary>
     /// <param name="tileSize">The tile dimension in pixels (clamped to >= 2).</param>
     /// <param name="isVisible">Whether the tile grid overlay is visible.</param>
     /// <param name="gridColor">The color used for drawing tile boundary lines.</param>
     public TileGridSettings(int tileSize, bool isVisible = false, SKColor? gridColor = null)
+        : this(tileSize, tileSize, isVisible, gridColor)
     {
-        _tileSize = Math.Max(MinTileSize, tileSize);
+    }
+
+    /// <summary>
+    /// Initializes a new instance of <see cref="TileGridSettings"/> with non-square width and height parameters.
+    /// </summary>
+    /// <param name="tileWidth">The tile width in pixels (clamped to >= 2).</param>
+    /// <param name="tileHeight">The tile height in pixels (clamped to >= 2).</param>
+    /// <param name="isVisible">Whether the tile grid overlay is visible.</param>
+    /// <param name="gridColor">The color used for drawing tile boundary lines.</param>
+    public TileGridSettings(int tileWidth, int tileHeight, bool isVisible = false, SKColor? gridColor = null)
+    {
+        _tileWidth = Math.Max(MinTileSize, tileWidth);
+        _tileHeight = Math.Max(MinTileSize, tileHeight);
         _isVisible = isVisible;
         _gridColor = gridColor ?? DefaultGridColor;
     }
@@ -63,18 +77,63 @@ public partial class TileGridSettings : ObservableObject
     }
 
     /// <summary>
-    /// Gets or sets the tile size in pixels. Clamped to a minimum of <see cref="MinTileSize"/> (2).
+    /// Gets or sets the tile width in pixels. Clamped to a minimum of <see cref="MinTileSize"/> (2).
     /// </summary>
-    public int TileSize
+    public int TileWidth
     {
-        get => _tileSize;
+        get => _tileWidth;
         set
         {
             int clamped = Math.Max(MinTileSize, value);
-            if (SetProperty(ref _tileSize, clamped))
+            if (SetProperty(ref _tileWidth, clamped))
             {
+                OnPropertyChanged(nameof(TileSize));
                 OnPropertyChanged(nameof(TileGridText));
             }
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the tile height in pixels. Clamped to a minimum of <see cref="MinTileSize"/> (2).
+    /// </summary>
+    public int TileHeight
+    {
+        get => _tileHeight;
+        set
+        {
+            int clamped = Math.Max(MinTileSize, value);
+            if (SetProperty(ref _tileHeight, clamped))
+            {
+                OnPropertyChanged(nameof(TileSize));
+                OnPropertyChanged(nameof(TileGridText));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets a uniform square tile size in pixels (reads <see cref="TileWidth"/>;
+    /// setting updates both <see cref="TileWidth"/> and <see cref="TileHeight"/>).
+    /// Clamped to a minimum of <see cref="MinTileSize"/> (2).
+    /// </summary>
+    public int TileSize
+    {
+        get => _tileWidth;
+        set
+        {
+            int clamped = Math.Max(MinTileSize, value);
+            bool widthChanged = _tileWidth != clamped;
+            bool heightChanged = _tileHeight != clamped;
+            if (!widthChanged && !heightChanged)
+            {
+                return;
+            }
+
+            _tileWidth = clamped;
+            _tileHeight = clamped;
+            if (widthChanged) OnPropertyChanged(nameof(TileWidth));
+            if (heightChanged) OnPropertyChanged(nameof(TileHeight));
+            OnPropertyChanged(nameof(TileSize));
+            OnPropertyChanged(nameof(TileGridText));
         }
     }
 
@@ -88,9 +147,9 @@ public partial class TileGridSettings : ObservableObject
     }
 
     /// <summary>
-    /// Gets a formatted display label for the current tile size (e.g. "16 × 16 px").
+    /// Gets a formatted display label for the current tile dimensions (e.g. "16 × 16 px").
     /// </summary>
-    public string TileGridText => $"{TileSize} × {TileSize} px";
+    public string TileGridText => $"{TileWidth} × {TileHeight} px";
 
     /// <summary>
     /// Cycles the current tile size to the next available size in sequence:
@@ -178,7 +237,15 @@ public partial class TileGridSettings : ObservableObject
     /// <returns>The snapped top-left (X, Y) coordinates of the tile.</returns>
     public static (int X, int Y) SnapToTile(int pixelX, int pixelY, int tileSize)
     {
-        return (SnapToTile(pixelX, tileSize), SnapToTile(pixelY, tileSize));
+        return SnapToTile(pixelX, pixelY, tileSize, tileSize);
+    }
+
+    /// <summary>
+    /// Snaps 2D pixel coordinates to the top-left pixel corner of the containing rectangular tile.
+    /// </summary>
+    public static (int X, int Y) SnapToTile(int pixelX, int pixelY, int tileWidth, int tileHeight)
+    {
+        return (SnapToTile(pixelX, tileWidth), SnapToTile(pixelY, tileHeight));
     }
 
     /// <summary>
@@ -190,9 +257,17 @@ public partial class TileGridSettings : ObservableObject
     /// <returns>A tuple of (TileX, TileY) column and row indices.</returns>
     public static (int TileX, int TileY) GetTileIndex(int pixelX, int pixelY, int tileSize)
     {
-        if (tileSize <= 0) return (0, 0);
-        int tx = (int)Math.Floor((double)pixelX / tileSize);
-        int ty = (int)Math.Floor((double)pixelY / tileSize);
+        return GetTileIndex(pixelX, pixelY, tileSize, tileSize);
+    }
+
+    /// <summary>
+    /// Computes the zero-based column and row index for given pixel coordinates using rectangular tile dimensions.
+    /// </summary>
+    public static (int TileX, int TileY) GetTileIndex(int pixelX, int pixelY, int tileWidth, int tileHeight)
+    {
+        if (tileWidth <= 0 || tileHeight <= 0) return (0, 0);
+        int tx = (int)Math.Floor((double)pixelX / tileWidth);
+        int ty = (int)Math.Floor((double)pixelY / tileHeight);
         return (tx, ty);
     }
 
@@ -205,10 +280,18 @@ public partial class TileGridSettings : ObservableObject
     /// <returns>A tuple of (Left, Top, Right, Bottom) boundaries in pixel units.</returns>
     public static (int Left, int Top, int Right, int Bottom) GetTileBounds(int tileX, int tileY, int tileSize)
     {
-        if (tileSize <= 0) return (0, 0, 0, 0);
-        int left = tileX * tileSize;
-        int top = tileY * tileSize;
-        return (left, top, left + tileSize, top + tileSize);
+        return GetTileBounds(tileX, tileY, tileSize, tileSize);
+    }
+
+    /// <summary>
+    /// Gets the pixel bounding coordinates for a given tile index using rectangular tile dimensions.
+    /// </summary>
+    public static (int Left, int Top, int Right, int Bottom) GetTileBounds(int tileX, int tileY, int tileWidth, int tileHeight)
+    {
+        if (tileWidth <= 0 || tileHeight <= 0) return (0, 0, 0, 0);
+        int left = tileX * tileWidth;
+        int top = tileY * tileHeight;
+        return (left, top, left + tileWidth, top + tileHeight);
     }
 
     /// <summary>
@@ -216,6 +299,6 @@ public partial class TileGridSettings : ObservableObject
     /// </summary>
     public TileGridSettings Clone()
     {
-        return new TileGridSettings(TileSize, IsVisible, GridColor);
+        return new TileGridSettings(TileWidth, TileHeight, IsVisible, GridColor);
     }
 }

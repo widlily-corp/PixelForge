@@ -189,4 +189,65 @@ public class ResizeCanvasTests
         var actNeg = () => new ResizeCanvasCommand(canvas, 16, -5);
         actNeg.Should().Throw<ArgumentOutOfRangeException>();
     }
+
+    [Fact]
+    public void RotateLayerCommand_RectangularLayer_InverseSamplesWithoutHolesOrCollisions()
+    {
+        // Arrange: 4x2 rectangular layer with 2x2 central block (x in 1..2, y in 0..1)
+        var layer = new Layer("Rect", 4, 2);
+        var c00 = new PixelColor(10, 0, 0, 255);
+        var c10 = new PixelColor(20, 0, 0, 255);
+        var c01 = new PixelColor(30, 0, 0, 255);
+        var c11 = new PixelColor(40, 0, 0, 255);
+        layer.SetPixel(1, 0, c00);
+        layer.SetPixel(2, 0, c10);
+        layer.SetPixel(1, 1, c01);
+        layer.SetPixel(2, 1, c11);
+
+        var cmdCW = new RotateLayerCommand(layer, RotationAngle.Rotate90CW);
+
+        // Act
+        cmdCW.Execute();
+
+        // Assert: center 2x2 rotated 90 CW cleanly with no holes or collisions
+        layer.GetPixel(2, 0).Should().Be(c00);
+        layer.GetPixel(2, 1).Should().Be(c10);
+        layer.GetPixel(1, 0).Should().Be(c01);
+        layer.GetPixel(1, 1).Should().Be(c11);
+
+        // Undo restores exact original pixels
+        cmdCW.Undo();
+        layer.GetPixel(1, 0).Should().Be(c00);
+        layer.GetPixel(2, 0).Should().Be(c10);
+        layer.GetPixel(1, 1).Should().Be(c01);
+        layer.GetPixel(2, 1).Should().Be(c11);
+    }
+
+    [Fact]
+    public void RotateLayerCommand_RectangularSelection_Rotates90CCWWithoutHolesOrShift()
+    {
+        // Arrange: 6x6 layer with 4x2 selection at (1, 2)-(5, 4)
+        var layer = new Layer("RectSel", 6, 6);
+        var topLeft = new PixelColor(11, 22, 33, 255);
+        var topRight = new PixelColor(44, 55, 66, 255);
+        var botLeft = new PixelColor(77, 88, 99, 255);
+        var botRight = new PixelColor(111, 122, 133, 255);
+
+        layer.SetPixel(2, 2, topLeft);
+        layer.SetPixel(3, 2, topRight);
+        layer.SetPixel(2, 3, botLeft);
+        layer.SetPixel(3, 3, botRight);
+
+        var selRect = new SkiaSharp.SKRectI(1, 2, 5, 4);
+        var cmdCCW = new RotateLayerCommand(layer, RotationAngle.Rotate90CCW, null, selRect);
+
+        // Act
+        cmdCCW.Execute();
+
+        // Assert: central 2x2 rotated 90 CCW cleanly
+        layer.GetPixel(2, 3).Should().Be(topLeft);
+        layer.GetPixel(2, 2).Should().Be(topRight);
+        layer.GetPixel(3, 3).Should().Be(botLeft);
+        layer.GetPixel(3, 2).Should().Be(botRight);
+    }
 }

@@ -76,4 +76,40 @@ public class ColorRampGeneratorTests
         ramp.Should().HaveCount(5);
         ramp[0].A.Should().Be(255);
     }
+
+    [Fact]
+    public void GenerateRamp_WithGrayscaleBaseColor_ProducesPureGrayscaleWithoutRedTint()
+    {
+        // Arrange: pure gray (S == 0) with strong hue and saturation shifts
+        var gray = new PixelColor(128, 128, 128, 255);
+        var settings = new ColorRampSettings(gray, stepCount: 5, hueShiftDegrees: 35f, saturationShift: 0.25f);
+
+        // Act
+        var ramp = ColorRampGenerator.GenerateRamp(settings);
+
+        // Assert: R == G == B for every step (zero color tint)
+        ramp.Should().HaveCount(5);
+        foreach (var c in ramp)
+        {
+            c.R.Should().Be(c.G);
+            c.G.Should().Be(c.B);
+        }
+    }
+
+    [Fact]
+    public void ColorRampSettings_Setters_ClampValuesWithinValidRanges()
+    {
+        // Arrange
+        var settings = new ColorRampSettings(PixelColor.Red);
+
+        // Act
+        settings.StepCount = 1;
+        settings.LightnessMin = 0.0f;
+        settings.LightnessMax = 2.0f;
+
+        // Assert
+        settings.StepCount.Should().Be(3);
+        settings.LightnessMin.Should().Be(0.05f);
+        settings.LightnessMax.Should().Be(1.0f);
+    }
 }

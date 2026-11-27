@@ -58,20 +58,8 @@ public class StrokeStabilizer
     /// <returns>Smoothed integer coordinate pair.</returns>
     public (int X, int Y) Process(int rawX, int rawY)
     {
-        if (Strength <= 0 || !_hasStarted)
-        {
-            _currentX = rawX;
-            _currentY = rawY;
-            _hasStarted = true;
-            return (rawX, rawY);
-        }
-
-        // Higher strength = lower alpha = more smoothing
-        float alpha = 1.0f / (1.0f + (Strength * 0.45f));
-        _currentX += alpha * (rawX - _currentX);
-        _currentY += alpha * (rawY - _currentY);
-
-        return ((int)MathF.Round(_currentX), (int)MathF.Round(_currentY));
+        var (x, y) = Process((float)rawX, (float)rawY);
+        return ((int)MathF.Round(x), (int)MathF.Round(y));
     }
 
     /// <summary>
@@ -84,16 +72,34 @@ public class StrokeStabilizer
     {
         if (Strength <= 0 || !_hasStarted)
         {
-            _currentX = rawX;
-            _currentY = rawY;
-            _hasStarted = true;
-            return (rawX, rawY);
+            return SnapTo(rawX, rawY);
         }
 
+        // Higher strength = lower alpha = more smoothing
         float alpha = 1.0f / (1.0f + (Strength * 0.45f));
         _currentX += alpha * (rawX - _currentX);
         _currentY += alpha * (rawY - _currentY);
 
         return (_currentX, _currentY);
+    }
+
+    /// <summary>
+    /// Immediately snaps the stabilizer to the given coordinates without smoothing lag.
+    /// </summary>
+    public (float X, float Y) SnapTo(float x, float y)
+    {
+        _currentX = x;
+        _currentY = y;
+        _hasStarted = true;
+        return (_currentX, _currentY);
+    }
+
+    /// <summary>
+    /// Flushes remaining smoothing lag by snapping to the final target coordinates.
+    /// </summary>
+    public (int X, int Y) Flush(int targetX, int targetY)
+    {
+        SnapTo(targetX, targetY);
+        return (targetX, targetY);
     }
 }

@@ -7,10 +7,7 @@ namespace PixelForge.Core.Palettes;
 /// </summary>
 public static class PalettePresets
 {
-    /// <summary>
-    /// DawnBringer 32 (DB32) - versatile 32-color palette tailored for pixel art.
-    /// </summary>
-    public static Palette Default32 => new(
+    private static readonly Palette _default32 = new(
         "Default 32",
         [
             PixelColor.FromHex("#000000"),
@@ -47,10 +44,7 @@ public static class PalettePresets
             PixelColor.FromHex("#8A6F30")
         ]);
 
-    /// <summary>
-    /// PICO-8 16-color fantasy console palette.
-    /// </summary>
-    public static Palette Pico8 => new(
+    private static readonly Palette _pico8 = new(
         "PICO-8",
         [
             PixelColor.FromHex("#000000"),
@@ -71,10 +65,7 @@ public static class PalettePresets
             PixelColor.FromHex("#FFCCAA")
         ]);
 
-    /// <summary>
-    /// Original Game Boy DMG 4-shade green palette.
-    /// </summary>
-    public static Palette GameBoy => new(
+    private static readonly Palette _gameBoy = new(
         "GameBoy",
         [
             PixelColor.FromHex("#0F380F"),
@@ -83,10 +74,7 @@ public static class PalettePresets
             PixelColor.FromHex("#9BBC0F")
         ]);
 
-    /// <summary>
-    /// Classic NES 54-color palette.
-    /// </summary>
-    public static Palette Nes => new(
+    private static readonly Palette _nes = new(
         "NES",
         [
             PixelColor.FromHex("#666666"),
@@ -145,11 +133,7 @@ public static class PalettePresets
             PixelColor.FromHex("#B8B8B8")
         ]);
 
-    
-    /// <summary>
-    /// DawnBringer 16 (DB16) - highly acclaimed 16-color pixel art palette.
-    /// </summary>
-    public static Palette DawnBringer16 => new(
+    private static readonly Palette _dawnBringer16 = new(
         "DawnBringer 16",
         [
             PixelColor.FromHex("#140C1C"),
@@ -170,10 +154,7 @@ public static class PalettePresets
             PixelColor.FromHex("#FFFFFF")
         ]);
 
-    /// <summary>
-    /// Endesga 32 (EDG32) - vibrant 32-color palette popular in modern indie games.
-    /// </summary>
-    public static Palette Endesga32 => new(
+    private static readonly Palette _endesga32 = new(
         "Endesga 32",
         [
             PixelColor.FromHex("#BE4A2F"),
@@ -210,10 +191,7 @@ public static class PalettePresets
             PixelColor.FromHex("#C28569")
         ]);
 
-    /// <summary>
-    /// Cyberpunk Neo 16-color high-contrast synthwave palette.
-    /// </summary>
-    public static Palette CyberpunkNeo => new(
+    private static readonly Palette _cyberpunkNeo = new(
         "Cyberpunk Neo",
         [
             PixelColor.FromHex("#080811"),
@@ -234,10 +212,7 @@ public static class PalettePresets
             PixelColor.FromHex("#2A2B36")
         ]);
 
-    /// <summary>
-    /// Solarized 16-color designer retro palette.
-    /// </summary>
-    public static Palette Solarized => new(
+    private static readonly Palette _solarized = new(
         "Solarized",
         [
             PixelColor.FromHex("#002B36"),
@@ -258,21 +233,70 @@ public static class PalettePresets
             PixelColor.FromHex("#859900")
         ]);
 
-    public static IReadOnlyList<Palette> AllPresets =>
+    private static readonly Palette[] _allTemplates =
     [
-        Default32,
-        DawnBringer16,
-        Endesga32,
-        Pico8,
-        GameBoy,
-        Nes,
-        CyberpunkNeo,
-        Solarized
+        _default32,
+        _dawnBringer16,
+        _endesga32,
+        _pico8,
+        _gameBoy,
+        _nes,
+        _cyberpunkNeo,
+        _solarized
     ];
 
-public static Palette GetPresetByName(string name)
+    /// <summary>
+    /// DawnBringer 32 (DB32) - versatile 32-color palette tailored for pixel art.
+    /// </summary>
+    public static Palette Default32 => _default32.Clone();
+
+    /// <summary>
+    /// PICO-8 16-color fantasy console palette.
+    /// </summary>
+    public static Palette Pico8 => _pico8.Clone();
+
+    /// <summary>
+    /// Original Game Boy DMG 4-shade green palette.
+    /// </summary>
+    public static Palette GameBoy => _gameBoy.Clone();
+
+    /// <summary>
+    /// Classic NES 54-color palette.
+    /// </summary>
+    public static Palette Nes => _nes.Clone();
+
+    /// <summary>
+    /// DawnBringer 16 (DB16) - highly acclaimed 16-color pixel art palette.
+    /// </summary>
+    public static Palette DawnBringer16 => _dawnBringer16.Clone();
+
+    /// <summary>
+    /// Endesga 32 (EDG32) - vibrant 32-color palette popular in modern indie games.
+    /// </summary>
+    public static Palette Endesga32 => _endesga32.Clone();
+
+    /// <summary>
+    /// Cyberpunk Neo 16-color high-contrast synthwave palette.
+    /// </summary>
+    public static Palette CyberpunkNeo => _cyberpunkNeo.Clone();
+
+    /// <summary>
+    /// Solarized 16-color designer retro palette.
+    /// </summary>
+    public static Palette Solarized => _solarized.Clone();
+
+    public static IReadOnlyList<Palette> AllPresets => Array.ConvertAll(_allTemplates, static p => p.Clone());
+
+    public static Palette GetPresetByName(string name)
     {
-        return AllPresets.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
-               ?? Default32;
+        for (int i = 0; i < _allTemplates.Length; i++)
+        {
+            if (string.Equals(_allTemplates[i].Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return _allTemplates[i].Clone();
+            }
+        }
+
+        return _default32.Clone();
     }
 }

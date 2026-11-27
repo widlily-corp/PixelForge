@@ -196,6 +196,20 @@ public partial class Layer : ObservableObject
     }
 
     /// <summary>
+    /// Sets the color of the pixel at the specified coordinates, bypassing <see cref="IsAlphaLocked"/>.
+    /// Intended for undo/redo history commands that must restore exact pixel state regardless of lock state.
+    /// </summary>
+    internal void SetPixelRaw(int x, int y, PixelColor color)
+    {
+        if ((uint)x >= (uint)Width || (uint)y >= (uint)Height)
+        {
+            return;
+        }
+
+        Pixels[y * Width + x] = color;
+    }
+
+    /// <summary>
     /// Clears the entire layer with the specified color or transparent by default.
     /// </summary>
     public void Clear(PixelColor? color = null)

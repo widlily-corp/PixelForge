@@ -21,12 +21,32 @@ public enum RampPresetType
 /// </summary>
 public record struct ColorRampSettings
 {
+    private int _stepCount;
+    private float _lightnessMin;
+    private float _lightnessMax;
+
     public PixelColor BaseColor { get; set; }
-    public int StepCount { get; set; }
+
+    public int StepCount
+    {
+        get => _stepCount;
+        set => _stepCount = Math.Clamp(value, 3, 16);
+    }
+
     public float HueShiftDegrees { get; set; }
     public float SaturationShift { get; set; }
-    public float LightnessMin { get; set; }
-    public float LightnessMax { get; set; }
+
+    public float LightnessMin
+    {
+        get => _lightnessMin;
+        set => _lightnessMin = Math.Clamp(value, 0.05f, 0.5f);
+    }
+
+    public float LightnessMax
+    {
+        get => _lightnessMax;
+        set => _lightnessMax = Math.Clamp(value, 0.5f, 1.0f);
+    }
 
     public ColorRampSettings(
         PixelColor baseColor,
@@ -37,11 +57,11 @@ public record struct ColorRampSettings
         float lightnessMax = 0.95f)
     {
         BaseColor = baseColor;
-        StepCount = Math.Clamp(stepCount, 3, 16);
+        _stepCount = Math.Clamp(stepCount, 3, 16);
         HueShiftDegrees = hueShiftDegrees;
         SaturationShift = saturationShift;
-        LightnessMin = Math.Clamp(lightnessMin, 0.05f, 0.5f);
-        LightnessMax = Math.Clamp(lightnessMax, 0.5f, 1.0f);
+        _lightnessMin = Math.Clamp(lightnessMin, 0.05f, 0.5f);
+        _lightnessMax = Math.Clamp(lightnessMax, 0.5f, 1.0f);
     }
 }
 
@@ -58,9 +78,12 @@ public static class ColorRampGenerator
     public static PixelColor[] GenerateRamp(ColorRampSettings settings)
     {
         int count = Math.Clamp(settings.StepCount, 3, 16);
+        float lightnessMin = Math.Clamp(settings.LightnessMin, 0.05f, 0.5f);
+        float lightnessMax = Math.Clamp(settings.LightnessMax, 0.5f, 1.0f);
         var result = new PixelColor[count];
 
-        ColorSpaceHelper.ToHsv(settings.BaseColor, out float baseH, out float baseS, out float baseV);
+        ColorSpaceHelper.ToHsv(settings.BaseColor, out float baseH, out float baseS, out float _);
+        bool isGrayscale = baseS <= 0.0001f;
 
         // Midtone index around the middle of the ramp
         float midIndex = (count - 1) / 2.0f;
@@ -68,10 +91,17 @@ public static class ColorRampGenerator
         for (int i = 0; i < count; i++)
         {
             // Normalized position: 0.0 (deepest shadow) to 1.0 (highest light)
-            float t = (count <= 1) ? 0.5f : (float)i / (count - 1);
+            float t = (float)i / (count - 1);
 
             // 1. Value/Lightness curve (monotonically increasing)
-            float v = settings.LightnessMin + (settings.LightnessMax - settings.LightnessMin) * t;
+            float v = lightnessMin + (lightnessMax - lightnessMin) * t;
+
+            if (isGrayscale)
+            {
+                // Preserve pure achromatic grayscale without introducing a red/hue tint
+                result[i] = ColorSpaceHelper.FromHsv(0f, 0f, v, settings.BaseColor.A);
+                continue;
+            }
 
             // 2. Hue Shifting:
             // Relative offset from center: -0.5 at shadow, +0.5 at highlight

@@ -329,4 +329,44 @@ public class UndoRedoTests
         service.Clear();
         historyEvents.Should().Be(4);
     }
+
+    [Fact]
+    public void DrawPixelsCommand_ExecuteAndUndo_BypassesAlphaLock()
+    {
+        // Arrange
+        var layer = new Layer("Locked", 4, 4);
+        var cmd = new DrawPixelsCommand(layer, [new PixelDelta(1, 1, PixelColor.Transparent, PixelColor.Red)]);
+        cmd.Execute();
+        layer.GetPixel(1, 1).Should().Be(PixelColor.Red);
+
+        // Act: Toggle AlphaLock ON and Undo (restoring Transparent onto opaque pixel), then Redo onto Transparent pixel
+        layer.IsAlphaLocked = true;
+        cmd.Undo();
+        layer.GetPixel(1, 1).Should().Be(PixelColor.Transparent);
+
+        cmd.Execute();
+        layer.GetPixel(1, 1).Should().Be(PixelColor.Red);
+    }
+
+    [Fact]
+    public void UndoRedoService_MaxStepsLowered_NotifiesStateChangedWhenTrimmed()
+    {
+        // Arrange
+        var service = new UndoRedoService(maxSteps: 10);
+        var layer = new Layer("Test", 8, 8);
+        for (int i = 0; i < 5; i++)
+        {
+            service.ExecuteCommand(new DrawPixelsCommand(layer, [new PixelDelta(i, 0, PixelColor.Transparent, PixelColor.Red)]));
+        }
+
+        int historyChangedCount = 0;
+        service.HistoryChanged += () => historyChangedCount++;
+
+        // Act: Trim to 2
+        service.MaxSteps = 2;
+
+        // Assert
+        service.UndoStack.Should().HaveCount(2);
+        historyChangedCount.Should().Be(1);
+    }
 }

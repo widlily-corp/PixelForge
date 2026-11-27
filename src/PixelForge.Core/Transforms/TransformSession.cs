@@ -53,6 +53,19 @@ public sealed class TransformSession
     public TransformSession(SKRectI bounds, PixelColor[] pixels)
     {
         ArgumentNullException.ThrowIfNull(pixels);
+        if (bounds.Width < 0 || bounds.Height < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(bounds), "Bounds dimensions cannot be negative.");
+        }
+
+        long expectedLength = (long)bounds.Width * bounds.Height;
+        if (pixels.Length != expectedLength)
+        {
+            throw new ArgumentException(
+                $"Pixel array length ({pixels.Length}) does not match bounds dimensions ({bounds.Width}x{bounds.Height} = {expectedLength}).",
+                nameof(pixels));
+        }
+
         OriginalBounds = bounds;
         OriginalPixels = (PixelColor[])pixels.Clone();
         Pivot = new SKPoint(bounds.Left + bounds.Width / 2.0f, bounds.Top + bounds.Height / 2.0f);

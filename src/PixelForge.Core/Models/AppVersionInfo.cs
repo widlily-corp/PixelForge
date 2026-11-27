@@ -10,24 +10,37 @@ public static class AppVersionInfo
     private static readonly Lazy<string> _currentVersion = new(() =>
     {
         var assembly = typeof(AppVersionInfo).Assembly;
-        var version = assembly.GetName().Version;
-        if (version != null && version.Major >= 0)
-        {
-            return $"{version.Major}.{version.Minor}.{version.Build}";
-        }
-
         var infoVersion = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-        if (!string.IsNullOrWhiteSpace(infoVersion))
+        var assemblyVersion = assembly.GetName().Version;
+        return ResolveVersion(infoVersion, assemblyVersion);
+    });
+
+    /// <summary>
+    /// Resolves a semantic version string from informational version metadata (preserving pre-release suffixes
+    /// and stripping build metadata after '+') with fallback to assembly version.
+    /// </summary>
+    public static string ResolveVersion(string? informationalVersion, Version? assemblyVersion)
+    {
+        if (!string.IsNullOrWhiteSpace(informationalVersion))
         {
-            var clean = infoVersion.Split('+')[0].TrimStart('v', 'V');
+            int plusIndex = informationalVersion.IndexOf('+');
+            var withoutMetadata = plusIndex >= 0
+                ? informationalVersion[..plusIndex]
+                : informationalVersion;
+            var clean = withoutMetadata.Trim().TrimStart('v', 'V');
             if (!string.IsNullOrWhiteSpace(clean))
             {
                 return clean;
             }
         }
 
+        if (assemblyVersion != null && assemblyVersion.Major >= 0)
+        {
+            return $"{assemblyVersion.Major}.{Math.Max(0, assemblyVersion.Minor)}.{Math.Max(0, assemblyVersion.Build)}";
+        }
+
         return "0.1.0";
-    });
+    }
 
     /// <summary>
     /// Gets the current semantic application version (e.g., "0.1.3").

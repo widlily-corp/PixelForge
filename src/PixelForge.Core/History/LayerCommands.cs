@@ -112,7 +112,6 @@ public class MergeLayerDownCommand : IUndoableCommand
     private readonly Layer _topLayer;
     private readonly Layer _bottomLayer;
     private readonly int _topIndex;
-    private readonly PixelColor[] _savedBottomPixels;
     private readonly float _savedBottomOpacity;
     private readonly bool _savedBottomVisibility;
     private readonly Dictionary<Guid, (PixelColor[]? TopPixels, bool TopEmpty, PixelColor[]? BottomPixels, bool BottomEmpty)> _savedCels = new();
@@ -131,8 +130,6 @@ public class MergeLayerDownCommand : IUndoableCommand
         _topLayer = canvas.Layers[topIndex];
         _bottomLayer = canvas.Layers[topIndex - 1];
 
-        _savedBottomPixels = new PixelColor[_bottomLayer.Pixels.Length];
-        Array.Copy(_bottomLayer.Pixels, _savedBottomPixels, _bottomLayer.Pixels.Length);
         _savedBottomOpacity = _bottomLayer.Opacity;
         _savedBottomVisibility = _bottomLayer.IsVisible;
 
@@ -191,10 +188,20 @@ public class MergeLayerDownCommand : IUndoableCommand
 
                 if (saved.BottomPixels != null)
                 {
-                    if (frame.Cels.TryGetValue(_bottomLayer.Id, out var botCel))
+                    if (!frame.Cels.TryGetValue(_bottomLayer.Id, out var botCel))
                     {
-                        Array.Copy(saved.BottomPixels, botCel.Pixels, Math.Min(saved.BottomPixels.Length, botCel.Pixels.Length));
-                        botCel.IsEmpty = saved.BottomEmpty;
+                        botCel = new AnimationCel(_bottomLayer.Id, _canvas.Width, _canvas.Height);
+                        frame.Cels[_bottomLayer.Id] = botCel;
+                    }
+                    Array.Copy(saved.BottomPixels, botCel.Pixels, Math.Min(saved.BottomPixels.Length, botCel.Pixels.Length));
+                    botCel.IsEmpty = saved.BottomEmpty;
+                }
+                else
+                {
+                    frame.Cels.Remove(_bottomLayer.Id);
+                    if (frame == _canvas.CurrentFrame)
+                    {
+                        Array.Clear(_bottomLayer.Pixels, 0, _bottomLayer.Pixels.Length);
                     }
                 }
             }

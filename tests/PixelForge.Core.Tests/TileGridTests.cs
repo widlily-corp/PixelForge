@@ -334,4 +334,33 @@ public class TileGridTests
         // Act & Assert
         TileGridSettings.GetNextSize(current).Should().Be(expectedNext);
     }
+
+    [Fact]
+    public void NonSquareTileDimensions_SupportTileWidthAndHeightAndKeepTileSizeCompatible()
+    {
+        // Arrange
+        var settings = new TileGridSettings(32, 16, isVisible: true);
+
+        // Assert constructor and TileGridText
+        settings.TileWidth.Should().Be(32);
+        settings.TileHeight.Should().Be(16);
+        settings.TileSize.Should().Be(32);
+        settings.TileGridText.Should().Be("32 × 16 px");
+
+        // Act: Clone preserves non-square dimensions
+        var clone = settings.Clone();
+        clone.TileWidth.Should().Be(32);
+        clone.TileHeight.Should().Be(16);
+
+        // Act: Rectangular snapping, indexing, bounds
+        TileGridSettings.SnapToTile(35, 20, 32, 16).Should().Be((32, 16));
+        TileGridSettings.GetTileIndex(35, 20, 32, 16).Should().Be((1, 1));
+        TileGridSettings.GetTileBounds(1, 2, 32, 16).Should().Be((32, 32, 64, 48));
+
+        // Act: Setting TileSize updates both TileWidth and TileHeight
+        settings.TileSize = 24;
+        settings.TileWidth.Should().Be(24);
+        settings.TileHeight.Should().Be(24);
+        settings.TileGridText.Should().Be("24 × 24 px");
+    }
 }

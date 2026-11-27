@@ -12,6 +12,8 @@ public class FlipFloatingSelectionCommand : IUndoableCommand
     private readonly FlipDirection _direction;
     private readonly PixelColor[] _oldPixels;
     private readonly PixelColor[] _newPixels;
+    private readonly bool[]? _oldMask;
+    private readonly bool[]? _newMask;
     private readonly Action? _onChanged;
 
     public string Description => $"Flip Floating Selection {(_direction == FlipDirection.Horizontal ? "Horizontal" : "Vertical")}";
@@ -22,37 +24,40 @@ public class FlipFloatingSelectionCommand : IUndoableCommand
         _direction = direction;
         _onChanged = onChanged;
 
-        _oldPixels = new PixelColor[selection.Pixels.Length];
-        Array.Copy(selection.Pixels, _oldPixels, selection.Pixels.Length);
-
         int w = selection.Bounds.Width;
         int h = selection.Bounds.Height;
-        _newPixels = new PixelColor[w * h];
-
-        for (int y = 0; y < h; y++)
+        if (w <= 0 || h <= 0 || selection.Pixels.Length != w * h)
         {
-            for (int x = 0; x < w; x++)
-            {
-                int srcX = direction == FlipDirection.Horizontal ? (w - 1 - x) : x;
-                int srcY = direction == FlipDirection.Vertical ? (h - 1 - y) : y;
-                _newPixels[y * w + x] = _oldPixels[srcY * w + srcX];
-            }
+            throw new ArgumentException("Selection pixels length must match positive selection bounds.", nameof(selection));
+        }
+
+        _oldPixels = (PixelColor[])selection.Pixels.Clone();
+        _newPixels = SelectionModel.FlipGrid(_oldPixels, w, h, direction);
+
+        if (selection.Mask != null && selection.Mask.Length == w * h)
+        {
+            _oldMask = (bool[])selection.Mask.Clone();
+            _newMask = SelectionModel.FlipGrid(_oldMask, w, h, direction);
         }
     }
 
     public void Execute()
     {
-        var copy = new PixelColor[_newPixels.Length];
-        Array.Copy(_newPixels, copy, _newPixels.Length);
-        _selection.Pixels = copy;
+        _selection.Pixels = (PixelColor[])_newPixels.Clone();
+        if (_newMask != null)
+        {
+            _selection.Mask = (bool[])_newMask.Clone();
+        }
         _onChanged?.Invoke();
     }
 
     public void Undo()
     {
-        var copy = new PixelColor[_oldPixels.Length];
-        Array.Copy(_oldPixels, copy, _oldPixels.Length);
-        _selection.Pixels = copy;
+        _selection.Pixels = (PixelColor[])_oldPixels.Clone();
+        if (_oldMask != null)
+        {
+            _selection.Mask = (bool[])_oldMask.Clone();
+        }
         _onChanged?.Invoke();
     }
 }
@@ -68,6 +73,8 @@ public class RotateFloatingSelectionCommand : IUndoableCommand
     private readonly SKRectI _oldBounds;
     private readonly PixelColor[] _newPixels;
     private readonly SKRectI _newBounds;
+    private readonly bool[]? _oldMask;
+    private readonly bool[]? _newMask;
     private readonly Action? _onChanged;
 
     public string Description => $"Rotate Floating Selection {_angle switch
@@ -85,58 +92,47 @@ public class RotateFloatingSelectionCommand : IUndoableCommand
         _onChanged = onChanged;
 
         _oldBounds = selection.Bounds;
-        _oldPixels = new PixelColor[selection.Pixels.Length];
-        Array.Copy(selection.Pixels, _oldPixels, selection.Pixels.Length);
-
-        int w = selection.Bounds.Width;
-        int h = selection.Bounds.Height;
-
-        if (angle == RotationAngle.Rotate180)
+        int w = _oldBounds.Width;
+        int h = _oldBounds.Height;
+        if (w <= 0 || h <= 0 || selection.Pixels.Length != w * h)
         {
-            _newBounds = _oldBounds;
-            _newPixels = new PixelColor[w * h];
-            for (int y = 0; y < h; y++)
-            {
-                for (int x = 0; x < w; x++)
-                {
-                    _newPixels[y * w + x] = _oldPixels[(h - 1 - y) * w + (w - 1 - x)];
-                }
-            }
+            throw new ArgumentException("Selection pixels length must match positive selection bounds.", nameof(selection));
         }
-        else
-        {
-            int newW = h;
-            int newH = w;
-            _newBounds = new SKRectI(_oldBounds.Left, _oldBounds.Top, _oldBounds.Left + newW, _oldBounds.Top + newH);
-            _newPixels = new PixelColor[newW * newH];
 
-            for (int ny = 0; ny < newH; ny++)
-            {
-                for (int nx = 0; nx < newW; nx++)
-                {
-                    int srcX = angle == RotationAngle.Rotate90CW ? ny : (w - 1 - ny);
-                    int srcY = angle == RotationAngle.Rotate90CW ? (h - 1 - nx) : nx;
-                    _newPixels[ny * newW + nx] = _oldPixels[srcY * w + srcX];
-                }
-            }
+        _oldPixels = (PixelColor[])selection.Pixels.Clone();
+        var (newW, newH, rotatedPixels) = SelectionModel.RotateGrid(_oldPixels, w, h, angle);
+        _newPixels = rotatedPixels;
+        _newBounds = newW == w && newH == h
+            ? _oldBounds
+            : new SKRectI(_oldBounds.Left, _oldBounds.Top, _oldBounds.Left + newW, _oldBounds.Top + newH);
+
+        if (selection.Mask != null && selection.Mask.Length == w * h)
+        {
+            _oldMask = (bool[])selection.Mask.Clone();
+            var (_, _, rotatedMask) = SelectionModel.RotateGrid(_oldMask, w, h, angle);
+            _newMask = rotatedMask;
         }
     }
 
     public void Execute()
     {
         _selection.Bounds = _newBounds;
-        var copy = new PixelColor[_newPixels.Length];
-        Array.Copy(_newPixels, copy, _newPixels.Length);
-        _selection.Pixels = copy;
+        _selection.Pixels = (PixelColor[])_newPixels.Clone();
+        if (_newMask != null)
+        {
+            _selection.Mask = (bool[])_newMask.Clone();
+        }
         _onChanged?.Invoke();
     }
 
     public void Undo()
     {
         _selection.Bounds = _oldBounds;
-        var copy = new PixelColor[_oldPixels.Length];
-        Array.Copy(_oldPixels, copy, _oldPixels.Length);
-        _selection.Pixels = copy;
+        _selection.Pixels = (PixelColor[])_oldPixels.Clone();
+        if (_oldMask != null)
+        {
+            _selection.Mask = (bool[])_oldMask.Clone();
+        }
         _onChanged?.Invoke();
     }
 }

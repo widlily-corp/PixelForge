@@ -51,7 +51,7 @@ public class DrawPixelsCommand : IUndoableCommand
         for (int i = 0; i < Deltas.Count; i++)
         {
             var delta = Deltas[i];
-            Layer.SetPixel(delta.X, delta.Y, delta.NewColor);
+            Layer.SetPixelRaw(delta.X, delta.Y, delta.NewColor);
         }
         Layer.Invalidate();
     }
@@ -66,7 +66,7 @@ public class DrawPixelsCommand : IUndoableCommand
         for (int i = 0; i < Deltas.Count; i++)
         {
             var delta = Deltas[i];
-            Layer.SetPixel(delta.X, delta.Y, delta.OldColor);
+            Layer.SetPixelRaw(delta.X, delta.Y, delta.OldColor);
         }
         Layer.Invalidate();
     }

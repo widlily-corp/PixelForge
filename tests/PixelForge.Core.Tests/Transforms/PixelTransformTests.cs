@@ -212,4 +212,89 @@ public class PixelTransformTests
         result.Height.Should().Be(300);
         result.Pixels.Should().AllSatisfy(p => p.Should().Be(PixelColor.Red));
     }
+
+    [Fact]
+    public void TransformSession_MismatchedPixelsLength_ThrowsArgumentException()
+    {
+        // Arrange
+        var bounds = new SKRectI(0, 0, 4, 4);
+        var wrongPixels = new PixelColor[10];
+
+        // Act
+        Action act = () => _ = new TransformSession(bounds, wrongPixels);
+
+        // Assert
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Theory]
+    [InlineData(0f, 1f)]
+    [InlineData(1f, 0f)]
+    [InlineData(0f, 0f)]
+    public void TransformNearestNeighbor_ZeroScale_ReturnsEmptyResult(float scaleX, float scaleY)
+    {
+        // Arrange
+        var bounds = new SKRectI(0, 0, 2, 2);
+        var pixels = new PixelColor[] { PixelColor.Red, PixelColor.Red, PixelColor.Red, PixelColor.Red };
+        var session = new TransformSession(bounds, pixels)
+        {
+            ScaleX = scaleX,
+            ScaleY = scaleY
+        };
+
+        // Act
+        var result = PixelTransform.TransformNearestNeighbor(session);
+
+        // Assert
+        result.Bounds.Should().Be(SKRectI.Empty);
+        result.Width.Should().Be(0);
+        result.Height.Should().Be(0);
+        result.Pixels.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TransformRotSprite_WithScaleAndTranslation_SamplesDirectlyInSinglePass()
+    {
+        // Arrange: 2x2 solid block rotated 90 deg, scaled 2x, and translated (+3, +2)
+        var bounds = new SKRectI(0, 0, 2, 2);
+        var pixels = new PixelColor[] { PixelColor.Red, PixelColor.Red, PixelColor.Red, PixelColor.Red };
+        var session = new TransformSession(bounds, pixels)
+        {
+            RotationDegrees = 90f,
+            ScaleX = 2.0f,
+            ScaleY = 2.0f,
+            TranslationX = 3.0f,
+            TranslationY = 2.0f,
+            Algorithm = ResampleAlgorithm.RotSprite
+        };
+
+        // Act
+        var result = PixelTransform.TransformRotSprite(session);
+
+        // Assert: 2x2 scaled 2x -> 4x4, centered around pivot (1,1) + translation (3,2) -> (2, 1)..(6, 5)
+        result.Width.Should().Be(4);
+        result.Height.Should().Be(4);
+        result.Bounds.Left.Should().Be(2);
+        result.Bounds.Top.Should().Be(1);
+        result.Pixels.Should().AllSatisfy(p => p.Should().Be(PixelColor.Red));
+    }
+
+    [Fact]
+    public void TransformRotSprite_TieBetweenOpaqueAndTransparent_OpaqueWins()
+    {
+        // Arrange: 2x1 horizontal strip rotated 90 deg around (1, 0.5)
+        var bounds = new SKRectI(0, 0, 2, 1);
+        var pixels = new PixelColor[] { PixelColor.Red, PixelColor.Red };
+        var session = new TransformSession(bounds, pixels)
+        {
+            RotationDegrees = 90f,
+            Algorithm = ResampleAlgorithm.RotSprite
+        };
+
+        // Act
+        var result = PixelTransform.TransformRotSprite(session);
+
+        // Assert: rotated sprite retains opaque pixels without dropping tied border pixels
+        result.Pixels.Count(p => p == PixelColor.Red).Should().BeGreaterThanOrEqualTo(2);
+    }
 }

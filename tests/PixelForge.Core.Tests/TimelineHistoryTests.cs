@@ -548,5 +548,195 @@ public class TimelineHistoryTests
         actHigh.Should().Throw<ArgumentOutOfRangeException>();
     }
 
+    [Fact]
+    public void RotateCanvasCommand_MultiFrame_RotatesAllFrameCelsAndRestoresOnUndo()
+    {
+        // Arrange: 4x2 canvas with 2 frames
+        var canvas = new PixelCanvas(4, 2);
+        var layer = canvas.Layers[0];
+        canvas.SwitchToFrame(0);
+        layer.SetPixel(0, 0, PixelColor.Red);
+
+        canvas.AddFrame(durationMs: 100);
+        canvas.SwitchToFrame(1);
+        layer.SetPixel(3, 1, PixelColor.Blue);
+
+        var cmd = new RotateCanvasCommand(canvas, RotationAngle.Rotate90CW);
+
+        // Act
+        cmd.Execute();
+
+        // Assert dimensions & current frame cel reference sync
+        canvas.Width.Should().Be(2);
+        canvas.Height.Should().Be(4);
+        canvas.CurrentFrame!.Cels[layer.Id].Pixels.Should().BeSameAs(layer.Pixels);
+        layer.GetPixel(0, 3).Should().Be(PixelColor.Blue); // (3,1) in 4x2 -> 90CW: (2-1-1, 3) = (0, 3)
+
+        canvas.SwitchToFrame(0);
+        layer.GetPixel(1, 0).Should().Be(PixelColor.Red); // (0,0) in 4x2 -> 90CW: (2-1-0, 0) = (1, 0)
+
+        // Act: Undo
+        cmd.Undo();
+
+        // Assert restored across both frames
+        canvas.Width.Should().Be(4);
+        canvas.Height.Should().Be(2);
+        layer.GetPixel(0, 0).Should().Be(PixelColor.Red);
+        canvas.SwitchToFrame(1);
+        layer.GetPixel(3, 1).Should().Be(PixelColor.Blue);
+    }
+
+    [Fact]
+    public void ResizeCanvasCommand_MultiFrameWithAnchor_ResizesAllFrameCelsAndUpdatesIsEmpty()
+    {
+        // Arrange: 2x2 canvas with 2 frames
+        var canvas = new PixelCanvas(2, 2);
+        var layer = canvas.Layers[0];
+        canvas.SwitchToFrame(0);
+        layer.SetPixel(0, 0, PixelColor.Red);
+
+        canvas.AddFrame(durationMs: 100);
+        canvas.SwitchToFrame(1);
+        layer.SetPixel(1, 1, PixelColor.Green);
+
+        // Act: Resize 2x2 -> 4x4 with BottomRight anchor (ox = 2, oy = 2)
+        var cmd = new ResizeCanvasCommand(canvas, 4, 4, CanvasAnchor.BottomRight, ResizeMode.Anchor);
+        cmd.Execute();
+
+        // Assert frame 1 (current) and frame 0 both offset by (+2, +2) and IsEmpty updated
+        canvas.Frames[1].Cels[layer.Id].IsEmpty.Should().BeFalse();
+        layer.GetPixel(3, 3).Should().Be(PixelColor.Green);
+        canvas.SwitchToFrame(0);
+        canvas.Frames[0].Cels[layer.Id].IsEmpty.Should().BeFalse();
+        layer.GetPixel(2, 2).Should().Be(PixelColor.Red);
+
+        // Act: Undo
+        cmd.Undo();
+        canvas.Width.Should().Be(2);
+        canvas.Height.Should().Be(2);
+        layer.GetPixel(0, 0).Should().Be(PixelColor.Red);
+        canvas.SwitchToFrame(1);
+        layer.GetPixel(1, 1).Should().Be(PixelColor.Green);
+    }
+
+    [Fact]
+    public void FlipCanvasCommand_MultiFrame_FlipsAllFramesAndRestoresOnUndo()
+    {
+        // Arrange
+        var canvas = new PixelCanvas(4, 2);
+        var layer = canvas.Layers[0];
+        canvas.SwitchToFrame(0);
+        layer.SetPixel(0, 0, PixelColor.Red);
+
+        canvas.AddFrame(durationMs: 100);
+        canvas.SwitchToFrame(1);
+        layer.SetPixel(1, 1, PixelColor.Blue);
+
+        var cmd = new FlipCanvasCommand(canvas, FlipDirection.Horizontal);
+
+        // Act
+        cmd.Execute();
+        layer.GetPixel(2, 1).Should().Be(PixelColor.Blue);
+        canvas.SwitchToFrame(0);
+        layer.GetPixel(3, 0).Should().Be(PixelColor.Red);
+
+        // Undo
+        cmd.Undo();
+        layer.GetPixel(0, 0).Should().Be(PixelColor.Red);
+        canvas.SwitchToFrame(1);
+        layer.GetPixel(1, 1).Should().Be(PixelColor.Blue);
+    }
+
+    [Fact]
+    public void MergeLayerDown_WhenTopCelMissing_AppliesBottomOpacityAndVisibility()
+    {
+        // Arrange
+        var canvas = new PixelCanvas(4, 4);
+        var bottom = canvas.ActiveLayer!;
+        var top = canvas.AddLayer("Top");
+        canvas.AddFrame(durationMs: 100);
+
+        canvas.SwitchToFrame(0);
+        bottom.SetPixel(0, 0, new PixelColor(200, 100, 50, 255));
+        bottom.Opacity = 0.5f;
+
+        canvas.SwitchToFrame(1);
+        bottom.SetPixel(1, 1, PixelColor.Red);
+        canvas.Frames[1].Cels.Remove(top.Id); // Simulate missing top cel
+
+        // Act
+        canvas.MergeLayerDown(1);
+
+        // Assert: frame 1 bottom pixel had 0.5 opacity applied
+        canvas.SwitchToFrame(1);
+        canvas.Layers[0].GetPixel(1, 1).A.Should().BeInRange(127, 128);
+    }
+
+    [Fact]
+    public void MergeLayerDownCommand_Undo_RemovesCreatedBotCelWhenBottomCelWasMissing()
+    {
+        // Arrange
+        var canvas = new PixelCanvas(4, 4);
+        var bottom = canvas.ActiveLayer!;
+        var top = canvas.AddLayer("Top");
+        canvas.AddFrame(durationMs: 100);
+        canvas.SwitchToFrame(1);
+        top.SetPixel(1, 1, PixelColor.Red);
+        canvas.Frames[1].Cels.Remove(bottom.Id);
+
+        var cmd = new MergeLayerDownCommand(canvas, 1);
+
+        // Act
+        cmd.Execute();
+        canvas.Frames[1].Cels.ContainsKey(bottom.Id).Should().BeTrue();
+
+        cmd.Undo();
+
+        // Assert: created botCel is removed again
+        canvas.Frames[1].Cels.ContainsKey(bottom.Id).Should().BeFalse();
+    }
+
+    [Fact]
+    public void RemoveFrameCommand_Undo_RestoresClampedAnimationTagBounds()
+    {
+        // Arrange: 3 frames, tag spanning 0..2
+        var canvas = new PixelCanvas(4, 4);
+        canvas.AddFrame(durationMs: 100);
+        var frame2 = canvas.AddFrame(durationMs: 100);
+        var tag = canvas.AddTag("Run", 0, 2);
+
+        var cmd = new RemoveFrameCommand(canvas, 2, frame2);
+
+        // Act: Remove frame 2 -> tag gets clamped to 0..1
+        cmd.Execute();
+        tag.ToFrame.Should().Be(1);
+
+        // Undo -> frame 2 restored and tag restored to 0..2
+        cmd.Undo();
+        canvas.Frames.Count.Should().Be(3);
+        tag.FromFrame.Should().Be(0);
+        tag.ToFrame.Should().Be(2);
+    }
+
+    [Fact]
+    public void DuplicateFrameCommand_Undo_DoesNotEmitDuplicateFrameChangedEvent()
+    {
+        // Arrange
+        var canvas = new PixelCanvas(4, 4);
+        var dup = canvas.Frames[0].Clone();
+        var cmd = new DuplicateFrameCommand(canvas, 0, 1, dup);
+        cmd.Execute();
+
+        int frameChangedCount = 0;
+        canvas.FrameChanged += _ => frameChangedCount++;
+
+        // Act
+        cmd.Undo();
+
+        // Assert
+        frameChangedCount.Should().Be(1);
+        canvas.CurrentFrameIndex.Should().Be(0);
+    }
+
     #endregion
 }

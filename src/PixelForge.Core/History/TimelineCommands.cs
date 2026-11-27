@@ -50,6 +50,8 @@ public class AddFrameCommand : IUndoableCommand
 /// </summary>
 public class RemoveFrameCommand : IUndoableCommand
 {
+    private List<(AnimationTag Tag, int FromFrame, int ToFrame)>? _savedTagBounds;
+
     public PixelCanvas Canvas { get; }
     public int FrameIndex { get; }
     public AnimationFrame Frame { get; }
@@ -65,6 +67,12 @@ public class RemoveFrameCommand : IUndoableCommand
 
     public void Execute()
     {
+        _savedTagBounds = new List<(AnimationTag, int, int)>(Canvas.Tags.Count);
+        foreach (var tag in Canvas.Tags)
+        {
+            _savedTagBounds.Add((tag, tag.FromFrame, tag.ToFrame));
+        }
+
         int idx = Canvas.Frames.IndexOf(Frame);
         if (idx >= 0)
         {
@@ -83,6 +91,20 @@ public class RemoveFrameCommand : IUndoableCommand
         {
             Canvas.Frames.Insert(target, Frame);
         }
+
+        if (_savedTagBounds != null)
+        {
+            int maxFrame = Math.Max(0, Canvas.Frames.Count - 1);
+            foreach (var (tag, fromFrame, toFrame) in _savedTagBounds)
+            {
+                if (Canvas.Tags.Contains(tag))
+                {
+                    tag.FromFrame = Math.Clamp(fromFrame, 0, maxFrame);
+                    tag.ToFrame = Math.Clamp(toFrame, 0, maxFrame);
+                }
+            }
+        }
+
         Canvas.SwitchToFrame(target);
     }
 }
@@ -129,7 +151,15 @@ public class DuplicateFrameCommand : IUndoableCommand
         {
             Canvas.RemoveFrame(idx);
         }
-        Canvas.SwitchToFrame(Math.Clamp(SourceIndex, 0, Canvas.Frames.Count - 1));
+
+        if (Canvas.Frames.Count > 0)
+        {
+            int targetSource = Math.Clamp(SourceIndex, 0, Canvas.Frames.Count - 1);
+            if (Canvas.CurrentFrameIndex != targetSource)
+            {
+                Canvas.SwitchToFrame(targetSource);
+            }
+        }
     }
 }
 

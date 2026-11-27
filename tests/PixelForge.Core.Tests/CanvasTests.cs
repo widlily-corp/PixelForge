@@ -1,4 +1,5 @@
 using FluentAssertions;
+using PixelForge.Core.History;
 using PixelForge.Core.Models;
 using PixelForge.Core.Palettes;
 using SkiaSharp;
@@ -345,5 +346,152 @@ public class CanvasTests
         PalettePresets.CyberpunkNeo.Colors.Should().HaveCount(16);
         PalettePresets.Solarized.Colors.Should().HaveCount(16);
         PalettePresets.AllPresets.Should().HaveCount(8);
+    }
+
+    [Fact]
+    public void PalettePresets_ReturnsIndependentClones_WithoutMutatingCachedTemplates()
+    {
+        // Arrange
+        var p1 = PalettePresets.Pico8;
+        int originalCount = p1.Colors.Count;
+
+        // Act
+        p1.Colors.Clear();
+        p1.Name = "Mutated";
+        var p2 = PalettePresets.Pico8;
+        var byName = PalettePresets.GetPresetByName("PICO-8");
+
+        // Assert
+        p2.Name.Should().Be("PICO-8");
+        p2.Colors.Should().HaveCount(originalCount);
+        byName.Name.Should().Be("PICO-8");
+        byName.Colors.Should().HaveCount(originalCount);
+    }
+
+    [Fact]
+    public void PixelCanvas_LayerVisibilityAndOpacityChanges_InvalidateComposite()
+    {
+        // Arrange
+        var canvas = new PixelCanvas(8, 8);
+        var layer = canvas.ActiveLayer!;
+        int compositeInvalidations = 0;
+        canvas.PixelsChanged += () => compositeInvalidations++;
+
+        // Act
+        layer.IsVisible = false;
+        layer.Opacity = 0.5f;
+
+        // Assert
+        compositeInvalidations.Should().Be(2);
+    }
+
+    [Fact]
+    public void PixelCanvas_LayersClear_UnhooksRemovedLayersAndCleansFrameCels()
+    {
+        // Arrange
+        var canvas = new PixelCanvas(8, 8);
+        var originalLayer = canvas.ActiveLayer!;
+        var secondLayer = canvas.AddLayer("Second");
+        int compositeInvalidations = 0;
+        canvas.PixelsChanged += () => compositeInvalidations++;
+
+        // Act
+        canvas.Layers.Clear();
+        int countAfterClear = compositeInvalidations;
+        originalLayer.IsVisible = false;
+        secondLayer.Opacity = 0.25f;
+
+        // Assert
+        countAfterClear.Should().BeGreaterThan(0);
+        compositeInvalidations.Should().Be(countAfterClear);
+        canvas.Frames[0].Cels.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void SelectionModel_WithMask_RespectsMaskInContainsLiftStampFlipAndRotate()
+    {
+        // Arrange: 2x2 selection with diagonal mask [true, false, false, true]
+        var layer = new Layer("L", 4, 4);
+        layer.SetPixel(1, 1, PixelColor.Red);
+        layer.SetPixel(2, 1, PixelColor.Green); // outside mask
+        layer.SetPixel(1, 2, PixelColor.Blue);  // outside mask
+        layer.SetPixel(2, 2, PixelColor.Yellow);
+
+        var selection = new SelectionModel();
+        var mask = new[] { true, false, false, true };
+        selection.Select(new SKRectI(1, 1, 3, 3), mask: mask);
+
+        // Assert Contains
+        selection.Contains(1, 1).Should().BeTrue();
+        selection.Contains(2, 1).Should().BeFalse();
+        selection.Contains(1, 2).Should().BeFalse();
+        selection.Contains(2, 2).Should().BeTrue();
+
+        // Act: Lift
+        int invalidations = 0;
+        layer.PixelsChanged += () => invalidations++;
+        selection.Lift(layer);
+
+        // Assert: Only masked pixels were lifted/cleared
+        layer.GetPixel(1, 1).Should().Be(PixelColor.Transparent);
+        layer.GetPixel(2, 1).Should().Be(PixelColor.Green);
+        layer.GetPixel(1, 2).Should().Be(PixelColor.Blue);
+        layer.GetPixel(2, 2).Should().Be(PixelColor.Transparent);
+        invalidations.Should().Be(1);
+
+        // Act: Flip Horizontal (diagonal mask swaps to [false, true, true, false])
+        selection.Flip(FlipDirection.Horizontal);
+        selection.Contains(1, 1).Should().BeFalse();
+        selection.Contains(2, 1).Should().BeTrue();
+        selection.Contains(1, 2).Should().BeTrue();
+        selection.Contains(2, 2).Should().BeFalse();
+
+        // Act: Rotate 90 CW (back to [true, false, false, true])
+        selection.Rotate(RotationAngle.Rotate90CW);
+        selection.Contains(1, 1).Should().BeTrue();
+        selection.Contains(2, 1).Should().BeFalse();
+
+        // Act: Stamp at offset (0, 0)
+        selection.Stamp(layer);
+        invalidations.Should().Be(2);
+        layer.GetPixel(1, 1).Should().Be(PixelColor.Yellow);
+        layer.GetPixel(2, 2).Should().Be(PixelColor.Red);
+    }
+
+    [Fact]
+    public void SelectionModel_SelectInvalidBounds_ResetsBoundsAndMask()
+    {
+        // Arrange
+        var selection = new SelectionModel();
+        selection.Select(new SKRectI(0, 0, 2, 2), mask: [true, true, true, true]);
+
+        // Act
+        selection.Select(new SKRectI(5, 5, 5, 10)); // zero width
+
+        // Assert
+        selection.IsActive.Should().BeFalse();
+        selection.Bounds.Should().Be(SKRectI.Empty);
+        selection.Mask.Should().BeNull();
+        selection.Pixels.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void SelectionModel_Stamp_RespectsAlphaLock()
+    {
+        // Arrange
+        var layer = new Layer("L", 4, 4);
+        layer.SetPixel(0, 0, PixelColor.Blue);
+        layer.IsAlphaLocked = true;
+
+        var selection = new SelectionModel();
+        selection.Select(new SKRectI(0, 0, 2, 1), pixels: [PixelColor.Red, PixelColor.Green]);
+        selection.IsFloating = true;
+
+        // Act
+        selection.Stamp(layer);
+
+        // Assert: opaque (0,0) overwritten, transparent (1,0) protected by AlphaLock
+        layer.GetPixel(0, 0).Should().Be(PixelColor.Red);
+        layer.GetPixel(1, 0).Should().Be(PixelColor.Transparent);
     }
 }

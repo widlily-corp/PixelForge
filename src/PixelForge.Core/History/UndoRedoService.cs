@@ -27,9 +27,15 @@ public partial class UndoRedoService : ObservableObject
                 throw new ArgumentOutOfRangeException(nameof(value), "MaxSteps must be greater than zero.");
             }
             _maxSteps = value;
+            bool trimmed = false;
             while (_undoStack.Count > _maxSteps)
             {
                 _undoStack.RemoveAt(0);
+                trimmed = true;
+            }
+            if (trimmed)
+            {
+                NotifyStateChanged();
             }
         }
     }

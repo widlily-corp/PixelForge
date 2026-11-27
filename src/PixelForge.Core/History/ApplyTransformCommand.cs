@@ -8,6 +8,8 @@ namespace PixelForge.Core.History;
 /// </summary>
 public class ApplyTransformCommand : IUndoableCommand
 {
+    private readonly bool _wasSelectionActiveForTransform;
+
     public Layer Layer { get; }
     public IReadOnlyList<PixelDelta> Deltas { get; }
     public SKRectI OriginalBounds { get; }
@@ -35,6 +37,7 @@ public class ApplyTransformCommand : IUndoableCommand
         Canvas = canvas;
         FrameIndex = frameIndex ?? canvas?.CurrentFrameIndex;
         Description = description;
+        _wasSelectionActiveForTransform = selection is { IsActive: true } && selection.Bounds == originalBounds;
     }
 
     public void Execute()
@@ -47,11 +50,11 @@ public class ApplyTransformCommand : IUndoableCommand
         for (int i = 0; i < Deltas.Count; i++)
         {
             var delta = Deltas[i];
-            Layer.SetPixel(delta.X, delta.Y, delta.NewColor);
+            Layer.SetPixelRaw(delta.X, delta.Y, delta.NewColor);
         }
         Layer.Invalidate();
 
-        if (Selection != null && Selection.IsActive)
+        if (_wasSelectionActiveForTransform && Selection is { IsActive: true } && Selection.Bounds == OriginalBounds)
         {
             Selection.Bounds = TransformedBounds;
             Selection.OffsetX = 0;
@@ -69,11 +72,11 @@ public class ApplyTransformCommand : IUndoableCommand
         for (int i = 0; i < Deltas.Count; i++)
         {
             var delta = Deltas[i];
-            Layer.SetPixel(delta.X, delta.Y, delta.OldColor);
+            Layer.SetPixelRaw(delta.X, delta.Y, delta.OldColor);
         }
         Layer.Invalidate();
 
-        if (Selection != null && Selection.IsActive)
+        if (_wasSelectionActiveForTransform && Selection is { IsActive: true } && Selection.Bounds == TransformedBounds)
         {
             Selection.Bounds = OriginalBounds;
             Selection.OffsetX = 0;
