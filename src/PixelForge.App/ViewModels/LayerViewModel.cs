@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -8,12 +9,50 @@ using PixelForge.Core.Models;
 namespace PixelForge.App.ViewModels;
 
 /// <summary>
+/// Undoable command that updates a property on a <see cref="Layer"/>.
+/// </summary>
+public sealed class LayerPropertyCommand<T> : IUndoableCommand
+{
+    private readonly Layer _layer;
+    private readonly Action<Layer, T> _setter;
+    private readonly T _oldValue;
+    private readonly T _newValue;
+
+    /// <inheritdoc />
+    public string Description { get; }
+
+    public LayerPropertyCommand(
+        Layer layer,
+        Action<Layer, T> setter,
+        T oldValue,
+        T newValue,
+        string description)
+    {
+        _layer = layer ?? throw new ArgumentNullException(nameof(layer));
+        _setter = setter ?? throw new ArgumentNullException(nameof(setter));
+        _oldValue = oldValue;
+        _newValue = newValue;
+        Description = description ?? string.Empty;
+    }
+
+    /// <inheritdoc />
+    public void Execute() => _setter(_layer, _newValue);
+
+    /// <inheritdoc />
+    public void Undo() => _setter(_layer, _oldValue);
+}
+
+/// <summary>
 /// ViewModel managing the canvas layers stack, active layer selection, and layer operations.
 /// </summary>
 public partial class LayerViewModel : ViewModelBase
 {
     private readonly UndoRedoService _undoRedoService;
     private PixelCanvas _canvas;
+    private Layer? _subscribedActiveLayer;
+    private Layer? _opacityEditLayer;
+    private float _opacityEditStartValue;
+    private bool _disposed;
 
     public PixelCanvas Canvas
     {
@@ -49,11 +88,18 @@ public partial class LayerViewModel : ViewModelBase
     public bool IsActiveLayerAlphaLocked => ActiveLayer?.IsAlphaLocked == true;
 
     /// <summary>
+    /// Gets or sets the active layer opacity in [0, 1], recording undoable commands for discrete edits.
+    /// </summary>
+    public float ActiveLayerOpacity
+    {
+        get => ActiveLayer?.Opacity ?? 1f;
+        set => SetLayerOpacity(ActiveLayer, value);
+    }
+
+    /// <summary>
     /// Occurs when a layer operation requests a user feedback status message to be displayed.
     /// </summary>
     public event EventHandler<string>? StatusRequested;
-
-    private Layer? _subscribedActiveLayer;
 
     public bool CanRemoveLayer => _canvas.Layers.Count > 1;
 
@@ -97,11 +143,7 @@ public partial class LayerViewModel : ViewModelBase
         _undoRedoService = undoRedoService ?? throw new ArgumentNullException(nameof(undoRedoService));
 
         _canvas.PropertyChanged += OnCanvasPropertyChanged;
-        _canvas.Layers.CollectionChanged += (_, _) =>
-        {
-            OnPropertyChanged(nameof(Layers));
-            UpdateCommandStates();
-        };
+        _canvas.Layers.CollectionChanged += OnCanvasLayersCollectionChanged;
 
         UpdateActiveLayerSubscription();
     }
@@ -109,18 +151,17 @@ public partial class LayerViewModel : ViewModelBase
     public void SetCanvas(PixelCanvas newCanvas)
     {
         ArgumentNullException.ThrowIfNull(newCanvas);
+        CommitOpacityEdit();
+
         if (_canvas != null)
         {
             _canvas.PropertyChanged -= OnCanvasPropertyChanged;
+            _canvas.Layers.CollectionChanged -= OnCanvasLayersCollectionChanged;
         }
 
         _canvas = newCanvas;
         _canvas.PropertyChanged += OnCanvasPropertyChanged;
-        _canvas.Layers.CollectionChanged += (_, _) =>
-        {
-            OnPropertyChanged(nameof(Layers));
-            UpdateCommandStates();
-        };
+        _canvas.Layers.CollectionChanged += OnCanvasLayersCollectionChanged;
 
         OnPropertyChanged(nameof(Canvas));
         OnPropertyChanged(nameof(Layers));
@@ -129,8 +170,16 @@ public partial class LayerViewModel : ViewModelBase
         UpdateCommandStates();
     }
 
+    private void OnCanvasLayersCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        OnPropertyChanged(nameof(Layers));
+        UpdateCommandStates();
+    }
+
     private void UpdateActiveLayerSubscription()
     {
+        CommitOpacityEdit();
+
         if (_subscribedActiveLayer != null)
         {
             _subscribedActiveLayer.PropertyChanged -= OnActiveLayerPropertyChanged;
@@ -144,6 +193,7 @@ public partial class LayerViewModel : ViewModelBase
         }
 
         OnPropertyChanged(nameof(IsActiveLayerAlphaLocked));
+        OnPropertyChanged(nameof(ActiveLayerOpacity));
     }
 
     private void OnActiveLayerPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -151,6 +201,10 @@ public partial class LayerViewModel : ViewModelBase
         if (e.PropertyName == nameof(Layer.IsAlphaLocked))
         {
             OnPropertyChanged(nameof(IsActiveLayerAlphaLocked));
+        }
+        else if (e.PropertyName == nameof(Layer.Opacity))
+        {
+            OnPropertyChanged(nameof(ActiveLayerOpacity));
         }
     }
 
@@ -164,15 +218,92 @@ public partial class LayerViewModel : ViewModelBase
         }
     }
 
+    /// <summary>
+    /// Begins an interactive opacity edit session (e.g. slider drag) so intermediate updates coalesce into one undo step.
+    /// </summary>
+    public void BeginOpacityEdit(Layer? layer = null)
+    {
+        var target = layer ?? ActiveLayer;
+        if (target == null)
+        {
+            return;
+        }
+
+        _opacityEditLayer = target;
+        _opacityEditStartValue = target.Opacity;
+    }
+
+    /// <summary>
+    /// Commits an active interactive opacity edit session to the undo history if the value changed.
+    /// </summary>
+    public void CommitOpacityEdit()
+    {
+        if (_opacityEditLayer == null)
+        {
+            return;
+        }
+
+        var target = _opacityEditLayer;
+        float oldValue = _opacityEditStartValue;
+        float newValue = target.Opacity;
+        _opacityEditLayer = null;
+
+        if (MathF.Abs(oldValue - newValue) > 0.0001f)
+        {
+            var command = new LayerPropertyCommand<float>(
+                target,
+                static (l, v) => l.Opacity = v,
+                oldValue,
+                newValue,
+                $"{Loc["Layer_Opacity"]}: {target.Name}");
+            _undoRedoService.ExecuteCommand(command);
+        }
+    }
+
+    /// <summary>
+    /// Updates the specified layer's opacity and records an undoable command unless an interactive edit session is active.
+    /// </summary>
+    public void SetLayerOpacity(Layer? layer, float newOpacity)
+    {
+        var target = layer ?? ActiveLayer;
+        if (target == null)
+        {
+            return;
+        }
+
+        float clamped = Math.Clamp(newOpacity, 0f, 1f);
+        if (MathF.Abs(target.Opacity - clamped) <= 0.0001f)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(_opacityEditLayer, target))
+        {
+            target.Opacity = clamped;
+            OnPropertyChanged(nameof(ActiveLayerOpacity));
+            return;
+        }
+
+        float oldValue = target.Opacity;
+        var command = new LayerPropertyCommand<float>(
+            target,
+            static (l, v) => l.Opacity = v,
+            oldValue,
+            clamped,
+            $"{Loc["Layer_Opacity"]}: {target.Name}");
+        _undoRedoService.ExecuteCommand(command);
+        OnPropertyChanged(nameof(ActiveLayerOpacity));
+    }
+
     [RelayCommand]
     public void AddLayer()
     {
         string name = $"Layer {_canvas.Layers.Count + 1}";
         var newLayer = new Layer(name, _canvas.Width, _canvas.Height);
-        var command = new AddLayerCommand(_canvas, newLayer, _canvas.Layers.Count, $"Add {name}");
+        var command = new AddLayerCommand(_canvas, newLayer, _canvas.Layers.Count, Loc.Format("Msg_LayerAdded", name));
         _undoRedoService.ExecuteCommand(command);
         ActiveLayer = newLayer;
-        StatusRequested?.Invoke(this, $"Created {name} (Ctrl+Shift+N)");
+        StatusRequested?.Invoke(this, Loc.Format("Msg_LayerAdded", name));
     }
 
     [RelayCommand(CanExecute = nameof(CanRemoveLayer))]
@@ -184,9 +315,9 @@ public partial class LayerViewModel : ViewModelBase
             return;
         }
 
-        var command = new RemoveLayerCommand(_canvas, target, $"Remove {target.Name}");
+        var command = new RemoveLayerCommand(_canvas, target, Loc.Format("Msg_LayerRemoved", target.Name));
         _undoRedoService.ExecuteCommand(command);
-        StatusRequested?.Invoke(this, $"Removed {target.Name}");
+        StatusRequested?.Invoke(this, Loc.Format("Msg_LayerRemoved", target.Name));
     }
 
     [RelayCommand]
@@ -199,13 +330,15 @@ public partial class LayerViewModel : ViewModelBase
         }
 
         bool nextVisible = !target.IsVisible;
-        var command = new SetLayerVisibilityCommand(target, nextVisible, $"Toggle {target.Name} visibility");
+        string stateText = nextVisible ? Loc["Text_Visible"] : Loc["Text_Hidden"];
+        string message = Loc.Format("Msg_LayerVisibility", target.Name, stateText);
+        var command = new SetLayerVisibilityCommand(target, nextVisible, message);
         _undoRedoService.ExecuteCommand(command);
-        StatusRequested?.Invoke(this, $"{target.Name} is now {(nextVisible ? "visible" : "hidden")} (Shift+L)");
+        StatusRequested?.Invoke(this, message);
     }
 
     /// <summary>
-    /// Toggles the alpha lock state of the specified layer or active layer.
+    /// Toggles the alpha lock state of the specified layer or active layer via an undoable command.
     /// </summary>
     /// <param name="layer">The target layer, or null for active layer.</param>
     [RelayCommand]
@@ -217,9 +350,20 @@ public partial class LayerViewModel : ViewModelBase
             return;
         }
 
-        target.IsAlphaLocked = !target.IsAlphaLocked;
+        bool oldLocked = target.IsAlphaLocked;
+        bool nextLocked = !oldLocked;
+        string stateText = nextLocked ? Loc["Text_Enabled"] : Loc["Text_Disabled"];
+        string message = Loc.Format("Msg_LayerAlphaLock", target.Name, stateText);
+
+        var command = new LayerPropertyCommand<bool>(
+            target,
+            static (l, v) => l.IsAlphaLocked = v,
+            oldLocked,
+            nextLocked,
+            message);
+        _undoRedoService.ExecuteCommand(command);
         OnPropertyChanged(nameof(IsActiveLayerAlphaLocked));
-        StatusRequested?.Invoke(this, $"{target.Name} Alpha Lock: {(target.IsAlphaLocked ? "enabled" : "disabled")}");
+        StatusRequested?.Invoke(this, message);
     }
 
     [RelayCommand(CanExecute = nameof(CanMergeDown))]
@@ -237,9 +381,10 @@ public partial class LayerViewModel : ViewModelBase
         }
 
         string layerName = ActiveLayer.Name;
-        var command = new MergeLayerDownCommand(_canvas, index, $"Merge {layerName} Down");
+        string message = Loc.Format("Msg_LayerMergedDown", layerName);
+        var command = new MergeLayerDownCommand(_canvas, index, message);
         _undoRedoService.ExecuteCommand(command);
-        StatusRequested?.Invoke(this, $"Merged {layerName} Down (Ctrl+E)");
+        StatusRequested?.Invoke(this, message);
     }
 
     [RelayCommand]
@@ -254,10 +399,11 @@ public partial class LayerViewModel : ViewModelBase
         var clone = target.Clone(newId: true);
         clone.Name = $"{target.Name} (Copy)";
         int index = _canvas.Layers.IndexOf(target) + 1;
-        var command = new AddLayerCommand(_canvas, clone, index, $"Duplicate {target.Name}");
+        string message = Loc.Format("Msg_LayerDuplicated", target.Name);
+        var command = new AddLayerCommand(_canvas, clone, index, message);
         _undoRedoService.ExecuteCommand(command);
         ActiveLayer = clone;
-        StatusRequested?.Invoke(this, $"Duplicated {target.Name} (Ctrl+J)");
+        StatusRequested?.Invoke(this, message);
     }
 
     [RelayCommand(CanExecute = nameof(CanMoveUp))]
@@ -265,7 +411,7 @@ public partial class LayerViewModel : ViewModelBase
     {
         if (ActiveLayer == null || !CanMoveUp) return;
         int index = _canvas.Layers.IndexOf(ActiveLayer);
-        var command = new ReorderLayerCommand(_canvas, index, index + 1, $"Move {ActiveLayer.Name} Up");
+        var command = new ReorderLayerCommand(_canvas, index, index + 1, $"{Loc["Layer_MoveUpTip"]}: {ActiveLayer.Name}");
         _undoRedoService.ExecuteCommand(command);
     }
 
@@ -274,8 +420,26 @@ public partial class LayerViewModel : ViewModelBase
     {
         if (ActiveLayer == null || !CanMoveDown) return;
         int index = _canvas.Layers.IndexOf(ActiveLayer);
-        var command = new ReorderLayerCommand(_canvas, index, index - 1, $"Move {ActiveLayer.Name} Down");
+        var command = new ReorderLayerCommand(_canvas, index, index - 1, $"{Loc["Layer_MoveDownTip"]}: {ActiveLayer.Name}");
         _undoRedoService.ExecuteCommand(command);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (!_disposed && disposing)
+        {
+            _disposed = true;
+            _opacityEditLayer = null;
+            _canvas.PropertyChanged -= OnCanvasPropertyChanged;
+            _canvas.Layers.CollectionChanged -= OnCanvasLayersCollectionChanged;
+            if (_subscribedActiveLayer != null)
+            {
+                _subscribedActiveLayer.PropertyChanged -= OnActiveLayerPropertyChanged;
+                _subscribedActiveLayer = null;
+            }
+        }
+
+        base.Dispose(disposing);
     }
 
     private void UpdateCommandStates()

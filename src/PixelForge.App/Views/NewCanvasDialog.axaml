@@ -24,7 +24,8 @@
                 <Grid ColumnDefinitions="*,*,*,*">
                     <Button Name="Preset32Button" Grid.Column="0" Margin="0,0,3,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                             Padding="6,8" Background="{DynamicResource SurfaceCardBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
-                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6">
+                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6"
+                            AutomationProperties.Name="32 × 32">
                         <StackPanel Spacing="2" HorizontalAlignment="Center">
                             <TextBlock Text="32 × 32" FontWeight="SemiBold" HorizontalAlignment="Center" />
                             <TextBlock Text="{Binding Loc[Dlg_NewCanvasIcon]}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
@@ -33,7 +34,8 @@
 
                     <Button Name="Preset64Button" Grid.Column="1" Margin="3,0,3,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                             Padding="6,8" Background="{DynamicResource SurfaceCardBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
-                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6">
+                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6"
+                            AutomationProperties.Name="64 × 64">
                         <StackPanel Spacing="2" HorizontalAlignment="Center">
                             <TextBlock Text="64 × 64" FontWeight="SemiBold" HorizontalAlignment="Center" />
                             <TextBlock Text="{Binding Loc[Dlg_NewCanvasSprite]}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
@@ -42,7 +44,8 @@
 
                     <Button Name="Preset128Button" Grid.Column="2" Margin="3,0,3,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                             Padding="6,8" Background="{DynamicResource SurfaceCardBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
-                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6">
+                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6"
+                            AutomationProperties.Name="128 × 128">
                         <StackPanel Spacing="2" HorizontalAlignment="Center">
                             <TextBlock Text="128 × 128" FontWeight="SemiBold" HorizontalAlignment="Center" />
                             <TextBlock Text="{Binding Loc[Dlg_NewCanvasDetailed]}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
@@ -51,7 +54,8 @@
 
                     <Button Name="Preset512Button" Grid.Column="3" Margin="3,0,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                             Padding="6,8" Background="{DynamicResource SurfaceCardBrush}" Foreground="{DynamicResource TextPrimaryBrush}"
-                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6">
+                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6"
+                            AutomationProperties.Name="512 × 512">
                         <StackPanel Spacing="2" HorizontalAlignment="Center">
                             <TextBlock Text="512 × 512" FontWeight="SemiBold" HorizontalAlignment="Center" />
                             <TextBlock Text="HD / Large" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" />
@@ -68,6 +72,7 @@
                         <TextBlock Text="{Binding Loc[Dlg_NewCanvasWidth]}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                         <NumericUpDown Name="WidthInput" Value="32" Minimum="1" Maximum="4096" Increment="8"
                                        FormatString="0"
+                                       AutomationProperties.Name="{Binding Loc[Dlg_NewCanvasWidth]}"
                                        Background="{DynamicResource SurfaceCardBrush}"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        BorderBrush="{DynamicResource BorderSubtleBrush}" />
@@ -77,6 +82,7 @@
                         <TextBlock Text="{Binding Loc[Dlg_NewCanvasHeight]}" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" />
                         <NumericUpDown Name="HeightInput" Value="32" Minimum="1" Maximum="4096" Increment="8"
                                        FormatString="0"
+                                       AutomationProperties.Name="{Binding Loc[Dlg_NewCanvasHeight]}"
                                        Background="{DynamicResource SurfaceCardBrush}"
                                        Foreground="{DynamicResource TextPrimaryBrush}"
                                        BorderBrush="{DynamicResource BorderSubtleBrush}" />
@@ -93,15 +99,18 @@
                            Foreground="{DynamicResource AccentDangerBrush}" FontSize="12" TextWrapping="Wrap" />
 
                 <Button Name="CancelButton" Grid.Column="2" Content="{Binding Loc[Dlg_NewCanvasCancel]}"
+                        AutomationProperties.Name="{Binding Loc[Dlg_NewCanvasCancel]}"
                         Padding="16,8" CornerRadius="6"
                         Background="{DynamicResource SurfaceCardBrush}"
                         Foreground="{DynamicResource TextPrimaryBrush}"
-                        BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" />
+                        BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
+                        IsCancel="True" />
 
                 <Button Name="CreateButton" Grid.Column="4" Content="{Binding Loc[Dlg_NewCanvasCreate]}"
+                        AutomationProperties.Name="{Binding Loc[Dlg_NewCanvasCreate]}"
                         Padding="16,8" CornerRadius="6"
                         Background="{DynamicResource AccentPrimaryBrush}"
-                        Foreground="#0A0E17" FontWeight="SemiBold"
+                        Foreground="{DynamicResource TextOnAccentBrush}" FontWeight="SemiBold"
                         IsDefault="True" />
             </Grid>
         </Grid>

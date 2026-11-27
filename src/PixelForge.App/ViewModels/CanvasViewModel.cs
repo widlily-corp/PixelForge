@@ -60,7 +60,16 @@ public partial class CanvasViewModel : ViewModelBase
     private int _tileGridSize = 16;
 
     [ObservableProperty]
+    private int _tileGridWidth = 16;
+
+    [ObservableProperty]
+    private int _tileGridHeight = 16;
+
+    [ObservableProperty]
     private TileGridSettings _tileGridSettings = new();
+
+    private bool _isSyncingTileGrid;
+    private bool _disposed;
 
     [ObservableProperty]
     private bool _showSymmetryX = false;
@@ -108,7 +117,7 @@ public partial class CanvasViewModel : ViewModelBase
 
     public string DimensionsText => $"{CanvasWidth} × {CanvasHeight} px";
 
-    public string TileGridText => $"{TileGridSize} × {TileGridSize} px";
+    public string TileGridText => $"{TileGridWidth} × {TileGridHeight} px";
 
     public bool HasActiveSelection => Selection.IsActive && Selection.Bounds.Width > 0 && Selection.Bounds.Height > 0;
 
@@ -129,10 +138,37 @@ public partial class CanvasViewModel : ViewModelBase
         _canvas = canvas ?? throw new ArgumentNullException(nameof(canvas));
         _symmetryAxisX = canvas.Width / 2;
         _symmetryAxisY = canvas.Height / 2;
-        TileGridSettings.TileSize = TileGridSize;
-        TileGridSettings.IsVisible = ShowTileGrid;
+        _isSyncingTileGrid = true;
+        try
+        {
+            TileGridSettings.TileWidth = TileGridWidth;
+            TileGridSettings.TileHeight = TileGridHeight;
+            TileGridSettings.IsVisible = ShowTileGrid;
+        }
+        finally
+        {
+            _isSyncingTileGrid = false;
+        }
         TileGridSettings.PropertyChanged += OnTileGridSettingsPropertyChanged;
         _selection.PropertyChanged += OnSelectionPropertyChanged;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (!_disposed && disposing)
+        {
+            _disposed = true;
+            if (TileGridSettings != null)
+            {
+                TileGridSettings.PropertyChanged -= OnTileGridSettingsPropertyChanged;
+            }
+            if (Selection != null)
+            {
+                Selection.PropertyChanged -= OnSelectionPropertyChanged;
+            }
+        }
+
+        base.Dispose(disposing);
     }
 
     private void OnSelectionPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -159,17 +195,65 @@ public partial class CanvasViewModel : ViewModelBase
 
     private void OnTileGridSettingsPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(TileGridSettings.TileSize) && TileGridSize != TileGridSettings.TileSize)
+        if (_isSyncingTileGrid)
         {
-            TileGridSize = TileGridSettings.TileSize;
+            return;
         }
-        else if (e.PropertyName == nameof(TileGridSettings.IsVisible) && ShowTileGrid != TileGridSettings.IsVisible)
+
+        _isSyncingTileGrid = true;
+        try
         {
-            ShowTileGrid = TileGridSettings.IsVisible;
+            if (e.PropertyName == nameof(TileGridSettings.TileWidth))
+            {
+                if (TileGridWidth != TileGridSettings.TileWidth)
+                {
+                    TileGridWidth = TileGridSettings.TileWidth;
+                }
+                if (TileGridSize != TileGridSettings.TileSize)
+                {
+                    TileGridSize = TileGridSettings.TileSize;
+                }
+                OnPropertyChanged(nameof(TileGridText));
+            }
+            else if (e.PropertyName == nameof(TileGridSettings.TileHeight))
+            {
+                if (TileGridHeight != TileGridSettings.TileHeight)
+                {
+                    TileGridHeight = TileGridSettings.TileHeight;
+                }
+                OnPropertyChanged(nameof(TileGridText));
+            }
+            else if (e.PropertyName == nameof(TileGridSettings.TileSize))
+            {
+                if (TileGridWidth != TileGridSettings.TileWidth)
+                {
+                    TileGridWidth = TileGridSettings.TileWidth;
+                }
+                if (TileGridHeight != TileGridSettings.TileHeight)
+                {
+                    TileGridHeight = TileGridSettings.TileHeight;
+                }
+                if (TileGridSize != TileGridSettings.TileSize)
+                {
+                    TileGridSize = TileGridSettings.TileSize;
+                }
+                OnPropertyChanged(nameof(TileGridText));
+            }
+            else if (e.PropertyName == nameof(TileGridSettings.IsVisible))
+            {
+                if (ShowTileGrid != TileGridSettings.IsVisible)
+                {
+                    ShowTileGrid = TileGridSettings.IsVisible;
+                }
+            }
+            else if (e.PropertyName != nameof(TileGridSettings.TileGridText))
+            {
+                OnPropertyChanged(nameof(TileGridSettings));
+            }
         }
-        else if (e.PropertyName != nameof(TileGridSettings.TileSize) && e.PropertyName != nameof(TileGridSettings.IsVisible))
+        finally
         {
-            OnPropertyChanged(nameof(TileGridSettings));
+            _isSyncingTileGrid = false;
         }
     }
 
@@ -179,12 +263,24 @@ public partial class CanvasViewModel : ViewModelBase
         {
             oldValue.PropertyChanged -= OnTileGridSettingsPropertyChanged;
         }
-        if (newValue != null)
+
+        _isSyncingTileGrid = true;
+        try
         {
-            newValue.PropertyChanged += OnTileGridSettingsPropertyChanged;
-            TileGridSize = newValue.TileSize;
-            ShowTileGrid = newValue.IsVisible;
+            if (newValue != null)
+            {
+                newValue.PropertyChanged += OnTileGridSettingsPropertyChanged;
+                TileGridWidth = newValue.TileWidth;
+                TileGridHeight = newValue.TileHeight;
+                TileGridSize = newValue.TileSize;
+                ShowTileGrid = newValue.IsVisible;
+            }
         }
+        finally
+        {
+            _isSyncingTileGrid = false;
+        }
+
         OnPropertyChanged(nameof(TileGridText));
     }
 
@@ -267,13 +363,83 @@ public partial class CanvasViewModel : ViewModelBase
 
     partial void OnTileGridSizeChanged(int value)
     {
-        TileGridSettings.TileSize = value;
-        OnPropertyChanged(nameof(TileGridText));
+        if (_isSyncingTileGrid)
+        {
+            return;
+        }
+
+        _isSyncingTileGrid = true;
+        try
+        {
+            TileGridSettings.TileSize = value;
+            TileGridSize = TileGridSettings.TileSize;
+            TileGridWidth = TileGridSettings.TileWidth;
+            TileGridHeight = TileGridSettings.TileHeight;
+            OnPropertyChanged(nameof(TileGridText));
+        }
+        finally
+        {
+            _isSyncingTileGrid = false;
+        }
+    }
+
+    partial void OnTileGridWidthChanged(int value)
+    {
+        if (_isSyncingTileGrid)
+        {
+            return;
+        }
+
+        _isSyncingTileGrid = true;
+        try
+        {
+            TileGridSettings.TileWidth = value;
+            TileGridWidth = TileGridSettings.TileWidth;
+            TileGridSize = TileGridSettings.TileSize;
+            OnPropertyChanged(nameof(TileGridText));
+        }
+        finally
+        {
+            _isSyncingTileGrid = false;
+        }
+    }
+
+    partial void OnTileGridHeightChanged(int value)
+    {
+        if (_isSyncingTileGrid)
+        {
+            return;
+        }
+
+        _isSyncingTileGrid = true;
+        try
+        {
+            TileGridSettings.TileHeight = value;
+            TileGridHeight = TileGridSettings.TileHeight;
+            OnPropertyChanged(nameof(TileGridText));
+        }
+        finally
+        {
+            _isSyncingTileGrid = false;
+        }
     }
 
     partial void OnShowTileGridChanged(bool value)
     {
-        TileGridSettings.IsVisible = value;
+        if (_isSyncingTileGrid)
+        {
+            return;
+        }
+
+        _isSyncingTileGrid = true;
+        try
+        {
+            TileGridSettings.IsVisible = value;
+        }
+        finally
+        {
+            _isSyncingTileGrid = false;
+        }
     }
 
     private static readonly float[] ZoomPresets = [1.0f, 2.0f, 4.0f, 8.0f, 16.0f];

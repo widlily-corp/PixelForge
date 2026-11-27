@@ -90,9 +90,6 @@ public class ToolViewModelTests
         vm.Tools.Should().ContainKey(CanvasToolType.PatternBrush);
         vm.Tools[CanvasToolType.MagicWand].Should().BeSameAs(vm.MagicWandTool);
         vm.Tools[CanvasToolType.PatternBrush].Should().BeSameAs(vm.PatternBrushTool);
-
-        vm.AvailableTools.Should().Contain(t => t.Type == CanvasToolType.MagicWand && t.IconKey == "IconMagicWand");
-        vm.AvailableTools.Should().Contain(t => t.Type == CanvasToolType.PatternBrush && t.IconKey == "IconPatternBrush");
     }
 
     [Fact]

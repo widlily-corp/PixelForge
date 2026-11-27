@@ -1,8 +1,11 @@
 using System;
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using PixelForge.App.Utils;
 using PixelForge.Core.Localization;
 using PixelForge.Core.Models;
 
@@ -19,6 +22,9 @@ public sealed record ResizeCanvasResult(int Width, int Height, CanvasAnchor Anch
 /// </summary>
 public partial class ResizeCanvasDialog : Window
 {
+    private const int MinDimension = 1;
+    private const int MaxDimension = 4096;
+
     public LocalizationService Loc => LocalizationService.Instance;
 
     private readonly int _initialWidth;
@@ -35,8 +41,8 @@ public partial class ResizeCanvasDialog : Window
     public ResizeCanvasDialog(int initialWidth, int initialHeight)
     {
         DataContext = this;
-        _initialWidth = Math.Clamp(initialWidth, 1, 4096);
-        _initialHeight = Math.Clamp(initialHeight, 1, 4096);
+        _initialWidth = Math.Clamp(initialWidth, MinDimension, MaxDimension);
+        _initialHeight = Math.Clamp(initialHeight, MinDimension, MaxDimension);
 
         InitializeComponent();
 
@@ -54,12 +60,14 @@ public partial class ResizeCanvasDialog : Window
         Preset512Button.Click += (_, _) => SetDimensions(512, 512);
         Preset1024Button.Click += (_, _) => SetDimensions(1024, 1024);
 
-        ScaleHalfButton.Click += (_, _) => SetDimensions(Math.Max(1, _initialWidth / 2), Math.Max(1, _initialHeight / 2));
-        ScaleDoubleButton.Click += (_, _) => SetDimensions(Math.Min(4096, _initialWidth * 2), Math.Min(4096, _initialHeight * 2));
+        ScaleHalfButton.Click += (_, _) => SetDimensions(Math.Max(MinDimension, _initialWidth / 2), Math.Max(MinDimension, _initialHeight / 2));
+        ScaleDoubleButton.Click += (_, _) => SetDimensions(Math.Min(MaxDimension, _initialWidth * 2), Math.Min(MaxDimension, _initialHeight * 2));
 
-        // Aspect ratio tracking
+        // Aspect ratio tracking & real-time validation
         WidthInput.ValueChanged += OnWidthChanged;
         HeightInput.ValueChanged += OnHeightChanged;
+        WidthInput.PropertyChanged += OnDimensionInputPropertyChanged;
+        HeightInput.PropertyChanged += OnDimensionInputPropertyChanged;
 
         // Mode radios
         AnchorModeRadio.IsCheckedChanged += OnModeChanged;
@@ -78,11 +86,47 @@ public partial class ResizeCanvasDialog : Window
         AnchorBottomCenter.Click += (_, _) => SelectAnchor(CanvasAnchor.BottomCenter);
         AnchorBottomRight.Click += (_, _) => SelectAnchor(CanvasAnchor.BottomRight);
 
-        // Action buttons
-        CancelButton.Click += (_, _) => Close(null);
+        // Action buttons & Escape handling
+        CancelButton.Click += (_, _) =>
+        {
+            Result = null;
+            Close(null);
+        };
         ApplyButton.Click += OnApplyClick;
+        AddHandler(InputElement.KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel);
+        ActualThemeVariantChanged += OnActualThemeVariantChanged;
 
         UpdateAnchorVisuals();
+        ValidateDimensions();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        ActualThemeVariantChanged -= OnActualThemeVariantChanged;
+        base.OnClosed(e);
+    }
+
+    private void OnActualThemeVariantChanged(object? sender, EventArgs e)
+    {
+        UpdateAnchorVisuals();
+    }
+
+    private void OnWindowKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            Result = null;
+            Close(null);
+        }
+    }
+
+    private void OnDimensionInputPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == NumericUpDown.TextProperty)
+        {
+            ValidateDimensions();
+        }
     }
 
     private void SetDimensions(int w, int h)
@@ -90,51 +134,61 @@ public partial class ResizeCanvasDialog : Window
         _isUpdatingAspect = true;
         try
         {
-            WidthInput.Value = Math.Clamp(w, 1, 4096);
-            HeightInput.Value = Math.Clamp(h, 1, 4096);
+            int clampedW = Math.Clamp(w, MinDimension, MaxDimension);
+            int clampedH = Math.Clamp(h, MinDimension, MaxDimension);
+            WidthInput.Value = clampedW;
+            HeightInput.Value = clampedH;
+            WidthInput.Text = clampedW.ToString(CultureInfo.InvariantCulture);
+            HeightInput.Text = clampedH.ToString(CultureInfo.InvariantCulture);
         }
         finally
         {
             _isUpdatingAspect = false;
         }
+
+        ValidateDimensions();
     }
 
     private void OnWidthChanged(object? sender, NumericUpDownValueChangedEventArgs e)
     {
-        if (_isUpdatingAspect || KeepAspectCheckBox?.IsChecked != true || WidthInput.Value == null)
+        if (!_isUpdatingAspect && KeepAspectCheckBox?.IsChecked == true && WidthInput.Value != null)
         {
-            return;
+            _isUpdatingAspect = true;
+            try
+            {
+                float ratio = (float)_initialHeight / _initialWidth;
+                int scaledH = Math.Clamp((int)Math.Round((double)WidthInput.Value.Value * ratio), MinDimension, MaxDimension);
+                HeightInput.Value = scaledH;
+                HeightInput.Text = scaledH.ToString(CultureInfo.InvariantCulture);
+            }
+            finally
+            {
+                _isUpdatingAspect = false;
+            }
         }
 
-        _isUpdatingAspect = true;
-        try
-        {
-            float ratio = (float)_initialHeight / _initialWidth;
-            HeightInput.Value = Math.Clamp((int)Math.Round((double)WidthInput.Value.Value * ratio), 1, 4096);
-        }
-        finally
-        {
-            _isUpdatingAspect = false;
-        }
+        ValidateDimensions();
     }
 
     private void OnHeightChanged(object? sender, NumericUpDownValueChangedEventArgs e)
     {
-        if (_isUpdatingAspect || KeepAspectCheckBox?.IsChecked != true || HeightInput.Value == null)
+        if (!_isUpdatingAspect && KeepAspectCheckBox?.IsChecked == true && HeightInput.Value != null)
         {
-            return;
+            _isUpdatingAspect = true;
+            try
+            {
+                float ratio = (float)_initialWidth / _initialHeight;
+                int scaledW = Math.Clamp((int)Math.Round((double)HeightInput.Value.Value * ratio), MinDimension, MaxDimension);
+                WidthInput.Value = scaledW;
+                WidthInput.Text = scaledW.ToString(CultureInfo.InvariantCulture);
+            }
+            finally
+            {
+                _isUpdatingAspect = false;
+            }
         }
 
-        _isUpdatingAspect = true;
-        try
-        {
-            float ratio = (float)_initialWidth / _initialHeight;
-            WidthInput.Value = Math.Clamp((int)Math.Round((double)HeightInput.Value.Value * ratio), 1, 4096);
-        }
-        finally
-        {
-            _isUpdatingAspect = false;
-        }
+        ValidateDimensions();
     }
 
     private void OnModeChanged(object? sender, RoutedEventArgs e)
@@ -166,10 +220,10 @@ public partial class ResizeCanvasDialog : Window
             _ => Loc["Dlg_ResizeAnchor_Center"]
         };
 
-        var highlightBrush = GetResourceBrush("AccentPrimaryBrush", Brushes.DodgerBlue);
-        var cardBrush = GetResourceBrush("SurfaceCardBrush", Brushes.DarkSlateGray);
-        var primaryTextBrush = GetResourceBrush("TextPrimaryBrush", Brushes.White);
-        var activeTextBrush = new SolidColorBrush(Color.FromRgb(10, 14, 23));
+        var highlightBrush = ResourceBrushHelper.GetBrush(this, "AccentPrimaryBrush", Brushes.DodgerBlue);
+        var cardBrush = ResourceBrushHelper.GetBrush(this, "SurfaceCardBrush", Brushes.DarkSlateGray);
+        var primaryTextBrush = ResourceBrushHelper.GetBrush(this, "TextPrimaryBrush", Brushes.White);
+        var activeTextBrush = ResourceBrushHelper.GetBrush(this, "TextOnAccentBrush", Brushes.White);
 
         UpdateButtonHighlight(AnchorTopLeft, _selectedAnchor == CanvasAnchor.TopLeft, highlightBrush, cardBrush, activeTextBrush, primaryTextBrush);
         UpdateButtonHighlight(AnchorTopCenter, _selectedAnchor == CanvasAnchor.TopCenter, highlightBrush, cardBrush, activeTextBrush, primaryTextBrush);
@@ -200,29 +254,67 @@ public partial class ResizeCanvasDialog : Window
         }
     }
 
-    private IBrush GetResourceBrush(string key, IBrush fallback)
+    private bool ValidateDimensions()
     {
-        if (this.TryFindResource(key, out var res) && res is IBrush b)
+        bool isValid = TryGetValidatedDimensions(out _, out _);
+        ErrorText.Text = isValid ? string.Empty : Loc["Error_InvalidDimensions"];
+        ApplyButton.IsEnabled = isValid;
+        return isValid;
+    }
+
+    private bool TryGetValidatedDimensions(out int width, out int height)
+    {
+        height = 0;
+        return TryParseDimension(WidthInput, out width) &&
+               TryParseDimension(HeightInput, out height);
+    }
+
+    private static bool TryParseDimension(NumericUpDown input, out int dimension)
+    {
+        dimension = 0;
+
+        if (input.Text != null)
         {
-            return b;
+            if (string.IsNullOrWhiteSpace(input.Text))
+            {
+                return false;
+            }
+
+            if (!int.TryParse(input.Text.Trim(), NumberStyles.Integer, CultureInfo.CurrentCulture, out int parsed) &&
+                !int.TryParse(input.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+            {
+                return false;
+            }
+
+            if (parsed < MinDimension || parsed > MaxDimension)
+            {
+                return false;
+            }
+
+            dimension = parsed;
+            return true;
         }
 
-        if (Application.Current != null && Application.Current.TryFindResource(key, out var appRes) && appRes is IBrush ab)
+        if (input.Value is not decimal value || value != Math.Truncate(value))
         {
-            return ab;
+            return false;
         }
 
-        return fallback;
+        if (value < MinDimension || value > MaxDimension)
+        {
+            return false;
+        }
+
+        dimension = (int)value;
+        return true;
     }
 
     private void OnApplyClick(object? sender, RoutedEventArgs e)
     {
-        int width = (int)(WidthInput.Value ?? _initialWidth);
-        int height = (int)(HeightInput.Value ?? _initialHeight);
-
-        if (width < 1 || width > 4096 || height < 1 || height > 4096)
+        if (!TryGetValidatedDimensions(out int width, out int height))
         {
-            ErrorText.Text = Loc["Dlg_ResizeError"];
+            ErrorText.Text = Loc["Error_InvalidDimensions"];
+            ApplyButton.IsEnabled = false;
             return;
         }
 

@@ -30,11 +30,6 @@ public enum CanvasToolType
 }
 
 /// <summary>
-/// Metadata for a tool item displayed in the tool strip.
-/// </summary>
-public record ToolItem(CanvasToolType Type, string Name, string Shortcut, string IconKey);
-
-/// <summary>
 /// ViewModel managing current drawing tool selection, brush size, dithering, and tool configurations.
 /// </summary>
 public partial class ToolViewModel : ViewModelBase
@@ -140,27 +135,6 @@ public partial class ToolViewModel : ViewModelBase
 
     public IReadOnlyList<GradientType> AvailableGradientTypes { get; } = Enum.GetValues<GradientType>();
 
-    public IReadOnlyList<ToolItem> AvailableTools { get; } = new List<ToolItem>
-    {
-        new(CanvasToolType.Pencil, "Pencil", "B", "IconPencil"),
-        new(CanvasToolType.Eraser, "Eraser", "E", "IconEraser"),
-        new(CanvasToolType.DitherBrush, "Dither Brush", "D", "IconDither"),
-        new(CanvasToolType.PatternBrush, "Pattern Brush", "P", "IconPatternBrush"),
-        new(CanvasToolType.ShadeBrush, "Shade Brush", "H", "IconShadeBrush"),
-        new(CanvasToolType.SprayBrush, "Spray Brush", "A", "IconSprayBrush"),
-        new(CanvasToolType.Fill, "Paint Bucket", "G", "IconFill"),
-        new(CanvasToolType.MagicWand, "Magic Wand", "W", "IconMagicWand"),
-        new(CanvasToolType.Gradient, "Gradient", "T", "IconGradient"),
-        new(CanvasToolType.Eyedropper, "Eyedropper", "I", "IconEyedropper"),
-        new(CanvasToolType.Line, "Line", "L", "IconLine"),
-        new(CanvasToolType.Rectangle, "Rectangle", "U", "IconRectangle"),
-        new(CanvasToolType.Ellipse, "Ellipse", "C", "IconEllipse"),
-        new(CanvasToolType.Selection, "Selection", "M", "IconSelection"),
-        new(CanvasToolType.Transform, "Transform", "Ctrl+T", "IconTransform")
-    };
-
-    public ToolItem ActiveToolItem => AvailableTools.First(t => t.Type == ActiveTool);
-
     public string ActiveToolDisplayName => LocalizationService.Instance.Get("Tool_" + ActiveTool.ToString());
 
     public bool SupportsBrushSize => ActiveTool switch
@@ -195,11 +169,6 @@ public partial class ToolViewModel : ViewModelBase
 
     public ToolViewModel()
     {
-        LocalizationService.Instance.LanguageChanged += (_, _) =>
-        {
-            OnPropertyChanged(nameof(ActiveToolDisplayName));
-            OnPropertyChanged(nameof(AvailablePatterns));
-        };
         _tools = new Dictionary<CanvasToolType, ITool>
         {
             [CanvasToolType.Pencil] = new PencilTool(),
@@ -218,6 +187,13 @@ public partial class ToolViewModel : ViewModelBase
             [CanvasToolType.Selection] = new SelectionTool(),
             [CanvasToolType.Transform] = TransformTool
         };
+    }
+
+    protected override void OnLanguageChanged(AppLanguage language)
+    {
+        base.OnLanguageChanged(language);
+        OnPropertyChanged(nameof(ActiveToolDisplayName));
+        OnPropertyChanged(nameof(AvailablePatterns));
     }
 
     partial void OnStabilizerStrengthChanged(int value)
@@ -315,10 +291,11 @@ public partial class ToolViewModel : ViewModelBase
     /// <summary>
     /// Applies the specified color ramp as a multi-stop gradient and activates the Gradient tool.
     /// </summary>
-    public void ApplyRampAsGradient(PixelColor[] rampColors, string name = "Пользовательская рампа")
+    public void ApplyRampAsGradient(PixelColor[] rampColors, string? name = null)
     {
         if (rampColors == null || rampColors.Length == 0) return;
-        var preset = GradientPreset.FromColors(name, rampColors);
+        string resolvedName = string.IsNullOrWhiteSpace(name) ? Loc["Dlg_RampPreset_Custom"] : name;
+        var preset = GradientPreset.FromColors(resolvedName, rampColors);
         GradientTool.Stops = preset.Stops;
         SelectedGradientPreset = preset;
         ActiveColorRamp = rampColors;
@@ -349,7 +326,6 @@ public partial class ToolViewModel : ViewModelBase
             SelectedDitherPattern = DitherPattern.Bayer4x4;
         }
 
-        OnPropertyChanged(nameof(ActiveToolItem));
         OnPropertyChanged(nameof(ActiveToolDisplayName));
         OnPropertyChanged(nameof(SupportsBrushSize));
         OnPropertyChanged(nameof(SupportsShapeFill));

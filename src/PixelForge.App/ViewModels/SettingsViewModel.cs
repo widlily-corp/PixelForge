@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PixelForge.Core.Localization;
+using PixelForge.Core.Models;
 using PixelForge.Core.Services;
 
 namespace PixelForge.App.ViewModels;
@@ -22,47 +23,6 @@ public partial class SettingsViewModel : ViewModelBase
 
     [ObservableProperty]
     private int _selectedTabIndex = 0;
-
-    public bool IsTab0
-    {
-        get => SelectedTabIndex == 0;
-        set { if (value) SelectedTabIndex = 0; }
-    }
-    public bool IsTab1
-    {
-        get => SelectedTabIndex == 1;
-        set { if (value) SelectedTabIndex = 1; }
-    }
-    public bool IsTab2
-    {
-        get => SelectedTabIndex == 2;
-        set { if (value) SelectedTabIndex = 2; }
-    }
-    public bool IsTab3
-    {
-        get => SelectedTabIndex == 3;
-        set { if (value) SelectedTabIndex = 3; }
-    }
-    public bool IsTab4
-    {
-        get => SelectedTabIndex == 4;
-        set { if (value) SelectedTabIndex = 4; }
-    }
-    public bool IsTab5
-    {
-        get => SelectedTabIndex == 5;
-        set { if (value) SelectedTabIndex = 5; }
-    }
-
-    partial void OnSelectedTabIndexChanged(int value)
-    {
-        OnPropertyChanged(nameof(IsTab0));
-        OnPropertyChanged(nameof(IsTab1));
-        OnPropertyChanged(nameof(IsTab2));
-        OnPropertyChanged(nameof(IsTab3));
-        OnPropertyChanged(nameof(IsTab4));
-        OnPropertyChanged(nameof(IsTab5));
-    }
 
     // --- Category 0: General ---
     [ObservableProperty]
@@ -142,6 +102,96 @@ public partial class SettingsViewModel : ViewModelBase
         new(64, 64, "64 × 64"),
         new(128, 128, "128 × 128")
     ];
+
+    /// <summary>
+    /// Gets whether the light checkerboard color is a valid hexadecimal color.
+    /// </summary>
+    public bool IsCheckerLightValid => PixelColor.TryParse(ColorCheckerLight, out _);
+
+    /// <summary>
+    /// Gets whether the dark checkerboard color is a valid hexadecimal color.
+    /// </summary>
+    public bool IsCheckerDarkValid => PixelColor.TryParse(ColorCheckerDark, out _);
+
+    /// <summary>
+    /// Gets the parsed preview color for the light checkerboard cell.
+    /// </summary>
+    public PixelColor CheckerLightPreviewColor =>
+        PixelColor.TryParse(ColorCheckerLight, out var color) ? color : PixelColor.Transparent;
+
+    /// <summary>
+    /// Gets the parsed preview color for the dark checkerboard cell.
+    /// </summary>
+    public PixelColor CheckerDarkPreviewColor =>
+        PixelColor.TryParse(ColorCheckerDark, out var color) ? color : PixelColor.Transparent;
+
+    /// <summary>
+    /// Gets the inline validation error for the light checkerboard color, or null if valid.
+    /// </summary>
+    public string? CheckerLightError => IsCheckerLightValid ? null : Loc["Error_InvalidHex"];
+
+    /// <summary>
+    /// Gets the inline validation error for the dark checkerboard color, or null if valid.
+    /// </summary>
+    public string? CheckerDarkError => IsCheckerDarkValid ? null : Loc["Error_InvalidHex"];
+
+    /// <summary>
+    /// Gets whether default canvas and tile grid dimensions are within valid bounds.
+    /// </summary>
+    public bool AreDimensionsValid =>
+        DefaultCanvasWidth is >= 1 and <= 4096 &&
+        DefaultCanvasHeight is >= 1 and <= 4096 &&
+        TileGridWidth is >= 1 and <= 1024 &&
+        TileGridHeight is >= 1 and <= 1024;
+
+    /// <summary>
+    /// Gets the inline validation error for canvas/tile dimensions, or null if valid.
+    /// </summary>
+    public string? DimensionsError => AreDimensionsValid ? null : Loc["Error_InvalidDimensions"];
+
+    /// <summary>
+    /// Gets whether any settings field currently fails validation.
+    /// </summary>
+    public bool HasValidationErrors => !IsCheckerLightValid || !IsCheckerDarkValid || !AreDimensionsValid;
+
+    /// <summary>
+    /// Gets whether settings are valid and can be saved and applied.
+    /// </summary>
+    public bool CanSaveAndApply => !HasValidationErrors;
+
+    /// <summary>
+    /// Gets the first active validation error message for display in the action bar, or null when valid.
+    /// </summary>
+    public string? ValidationErrorSummary => DimensionsError ?? CheckerLightError ?? CheckerDarkError;
+
+    partial void OnColorCheckerLightChanged(string value) => NotifyValidationStateChanged();
+    partial void OnColorCheckerDarkChanged(string value) => NotifyValidationStateChanged();
+    partial void OnDefaultCanvasWidthChanged(int value) => NotifyValidationStateChanged();
+    partial void OnDefaultCanvasHeightChanged(int value) => NotifyValidationStateChanged();
+    partial void OnTileGridWidthChanged(int value) => NotifyValidationStateChanged();
+    partial void OnTileGridHeightChanged(int value) => NotifyValidationStateChanged();
+
+    protected override void OnLanguageChanged(AppLanguage language)
+    {
+        base.OnLanguageChanged(language);
+        NotifyValidationStateChanged();
+    }
+
+    private void NotifyValidationStateChanged()
+    {
+        OnPropertyChanged(nameof(IsCheckerLightValid));
+        OnPropertyChanged(nameof(IsCheckerDarkValid));
+        OnPropertyChanged(nameof(CheckerLightPreviewColor));
+        OnPropertyChanged(nameof(CheckerDarkPreviewColor));
+        OnPropertyChanged(nameof(CheckerLightError));
+        OnPropertyChanged(nameof(CheckerDarkError));
+        OnPropertyChanged(nameof(AreDimensionsValid));
+        OnPropertyChanged(nameof(DimensionsError));
+        OnPropertyChanged(nameof(HasValidationErrors));
+        OnPropertyChanged(nameof(CanSaveAndApply));
+        OnPropertyChanged(nameof(ValidationErrorSummary));
+        SaveAndApplyCommand.NotifyCanExecuteChanged();
+    }
 
     public SettingsViewModel(AppSettingsService? appSettingsService = null)
     {
@@ -231,22 +281,29 @@ public partial class SettingsViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    public void SetPreset16() => ApplyCanvasPreset(new CanvasPresetItem(16, 16, "16 × 16"));
+    public void ApplyPreset(string? preset)
+    {
+        if (string.IsNullOrWhiteSpace(preset))
+        {
+            return;
+        }
 
-    [RelayCommand]
-    public void SetPreset24() => ApplyCanvasPreset(new CanvasPresetItem(24, 24, "24 × 24"));
-
-    [RelayCommand]
-    public void SetPreset32() => ApplyCanvasPreset(new CanvasPresetItem(32, 32, "32 × 32"));
-
-    [RelayCommand]
-    public void SetPreset48() => ApplyCanvasPreset(new CanvasPresetItem(48, 48, "48 × 48"));
-
-    [RelayCommand]
-    public void SetPreset64() => ApplyCanvasPreset(new CanvasPresetItem(64, 64, "64 × 64"));
-
-    [RelayCommand]
-    public void SetPreset128() => ApplyCanvasPreset(new CanvasPresetItem(128, 128, "128 × 128"));
+        string[] parts = preset.Split(['x', 'X', '×'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length == 1 && int.TryParse(parts[0], out int squareSize) && squareSize is >= 1 and <= 4096)
+        {
+            DefaultCanvasWidth = squareSize;
+            DefaultCanvasHeight = squareSize;
+        }
+        else if (parts.Length == 2 &&
+                 int.TryParse(parts[0], out int width) &&
+                 int.TryParse(parts[1], out int height) &&
+                 width is >= 1 and <= 4096 &&
+                 height is >= 1 and <= 4096)
+        {
+            DefaultCanvasWidth = width;
+            DefaultCanvasHeight = height;
+        }
+    }
 
     [RelayCommand]
     public void ApplyCanvasPreset(CanvasPresetItem preset)
@@ -256,9 +313,14 @@ public partial class SettingsViewModel : ViewModelBase
         DefaultCanvasHeight = preset.Height;
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanSaveAndApply))]
     public void SaveAndApply()
     {
+        if (!CanSaveAndApply)
+        {
+            return;
+        }
+
         var snapshot = CreateSnapshot();
         _appSettingsService.ApplySettings(snapshot);
         SettingsApplied?.Invoke(this, EventArgs.Empty);

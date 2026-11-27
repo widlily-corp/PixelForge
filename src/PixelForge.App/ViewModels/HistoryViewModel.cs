@@ -11,6 +11,7 @@ namespace PixelForge.App.ViewModels;
 public partial class HistoryViewModel : ViewModelBase
 {
     private readonly UndoRedoService _undoRedoService;
+    private bool _disposed;
 
     public bool CanUndo => _undoRedoService.CanUndo;
 
@@ -18,11 +19,11 @@ public partial class HistoryViewModel : ViewModelBase
 
     public string UndoDescription => _undoRedoService.UndoStack.Count > 0
         ? _undoRedoService.UndoStack[^1].Description
-        : "Undo";
+        : Loc["Menu_Undo"];
 
     public string RedoDescription => _undoRedoService.RedoStack.Count > 0
         ? _undoRedoService.RedoStack[^1].Description
-        : "Redo";
+        : Loc["Menu_Redo"];
 
     public UndoRedoService Service => _undoRedoService;
 
@@ -35,7 +36,31 @@ public partial class HistoryViewModel : ViewModelBase
     {
         _undoRedoService = undoRedoService ?? throw new ArgumentNullException(nameof(undoRedoService));
         _undoRedoService.PropertyChanged += OnUndoRedoServicePropertyChanged;
-        _undoRedoService.HistoryChanged += () => HistoryChanged?.Invoke();
+        _undoRedoService.HistoryChanged += OnUndoRedoServiceHistoryChanged;
+    }
+
+    private void OnUndoRedoServiceHistoryChanged()
+    {
+        HistoryChanged?.Invoke();
+    }
+
+    protected override void OnLanguageChanged(PixelForge.Core.Localization.AppLanguage language)
+    {
+        base.OnLanguageChanged(language);
+        OnPropertyChanged(nameof(UndoDescription));
+        OnPropertyChanged(nameof(RedoDescription));
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (!_disposed && disposing)
+        {
+            _disposed = true;
+            _undoRedoService.PropertyChanged -= OnUndoRedoServicePropertyChanged;
+            _undoRedoService.HistoryChanged -= OnUndoRedoServiceHistoryChanged;
+        }
+
+        base.Dispose(disposing);
     }
 
     private void OnUndoRedoServicePropertyChanged(object? sender, PropertyChangedEventArgs e)

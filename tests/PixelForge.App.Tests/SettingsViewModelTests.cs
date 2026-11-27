@@ -26,8 +26,6 @@ public class SettingsViewModelTests
             vm.MaxUndoSteps.Should().Be(150);
             vm.SelectedLanguage.Should().Be(AppLanguage.English);
             vm.SelectedTabIndex.Should().Be(0);
-            vm.IsTab0.Should().BeTrue();
-            vm.IsTab1.Should().BeFalse();
         }
         finally
         {
@@ -36,40 +34,33 @@ public class SettingsViewModelTests
     }
 
     [Fact]
-    public void SettingsViewModel_TabSelection_ShouldUpdateTabIndicesAndFlags()
+    public void SettingsViewModel_TabSelection_ShouldUpdateTabIndices()
     {
         var tempFile = Path.Combine(Path.GetTempPath(), $"settings_vm_test_{Guid.NewGuid():N}.json");
         try
         {
             var service = new AppSettingsService(tempFile);
-            var vm = new SettingsViewModel(service);
+            using var vm = new SettingsViewModel(service);
 
             vm.SelectTab(2);
             vm.SelectedTabIndex.Should().Be(2);
-            vm.IsTab2.Should().BeTrue();
-            vm.IsTab0.Should().BeFalse();
 
             vm.SelectTab(5);
             vm.SelectedTabIndex.Should().Be(5);
-            vm.IsTab5.Should().BeTrue();
-            vm.IsTab2.Should().BeFalse();
 
             // Test string parameter (as passed from XAML CommandParameter)
             vm.SelectTab("1");
             vm.SelectedTabIndex.Should().Be(1);
-            vm.IsTab1.Should().BeTrue();
 
-            // Test two-way property setters (used by RadioButton IsChecked)
-            vm.IsTab3 = true;
-            vm.SelectedTabIndex.Should().Be(3);
-            vm.IsTab3.Should().BeTrue();
-            vm.IsTab1.Should().BeFalse();
+            // Test clamping out-of-range index
+            vm.SelectTab(99);
+            vm.SelectedTabIndex.Should().Be(5);
 
             // Test null or invalid string does not crash
             vm.SelectTab(null);
-            vm.SelectedTabIndex.Should().Be(3);
+            vm.SelectedTabIndex.Should().Be(5);
             vm.SelectTab("invalid");
-            vm.SelectedTabIndex.Should().Be(3);
+            vm.SelectedTabIndex.Should().Be(5);
         }
         finally
         {
@@ -84,17 +75,21 @@ public class SettingsViewModelTests
         try
         {
             var service = new AppSettingsService(tempFile);
-            var vm = new SettingsViewModel(service);
+            using var vm = new SettingsViewModel(service);
 
-            vm.SetPreset16Command.Execute(null);
+            vm.ApplyPresetCommand.Execute("16x16");
             vm.DefaultCanvasWidth.Should().Be(16);
             vm.DefaultCanvasHeight.Should().Be(16);
 
-            vm.SetPreset64Command.Execute(null);
+            vm.ApplyPresetCommand.Execute("64x64");
             vm.DefaultCanvasWidth.Should().Be(64);
             vm.DefaultCanvasHeight.Should().Be(64);
 
-            vm.SetPreset128Command.Execute(null);
+            vm.ApplyPresetCommand.Execute("128x128");
+            vm.DefaultCanvasWidth.Should().Be(128);
+            vm.DefaultCanvasHeight.Should().Be(128);
+
+            vm.ApplyPresetCommand.Execute("invalid");
             vm.DefaultCanvasWidth.Should().Be(128);
             vm.DefaultCanvasHeight.Should().Be(128);
         }
@@ -244,8 +239,53 @@ public class SettingsViewModelTests
 
         // Verify fragile DataTemplate $parent cast is NOT present (prevents crash on Avalonia type resolution)
         xmlStr.Should().NotContain("$parent[Window].((vm:SettingsViewModel)DataContext)");
-        xmlStr.Should().Contain("SetPreset16Command");
-        xmlStr.Should().Contain("SetPreset128Command");
+        xmlStr.Should().Contain("ApplyPresetCommand");
+        xmlStr.Should().Contain("TextOnAccentBrush");
+        xmlStr.Should().Contain("IconSettingsGeneral");
+        xmlStr.Should().Contain("Hotkey_Transform");
+        xmlStr.Should().Contain("IsCancel=\"True\"");
+    }
+
+    [Fact]
+    public void SettingsViewModel_Validation_ShouldValidateHexColorsAndDimensions()
+    {
+        var tempFile = Path.Combine(Path.GetTempPath(), $"settings_vm_test_{Guid.NewGuid():N}.json");
+        try
+        {
+            var service = new AppSettingsService(tempFile);
+            using var vm = new SettingsViewModel(service);
+
+            vm.CanSaveAndApply.Should().BeTrue();
+            vm.HasValidationErrors.Should().BeFalse();
+            vm.CheckerLightError.Should().BeNull();
+            vm.CheckerDarkError.Should().BeNull();
+            vm.DimensionsError.Should().BeNull();
+
+            // Invalid light hex
+            vm.ColorCheckerLight = "not-a-hex";
+            vm.IsCheckerLightValid.Should().BeFalse();
+            vm.CheckerLightError.Should().Be(LocalizationService.Instance["Error_InvalidHex"]);
+            vm.CanSaveAndApply.Should().BeFalse();
+            vm.SaveAndApplyCommand.CanExecute(null).Should().BeFalse();
+
+            // Valid light hex restores state
+            vm.ColorCheckerLight = "#AABBCC";
+            vm.IsCheckerLightValid.Should().BeTrue();
+            vm.CheckerLightPreviewColor.R.Should().Be(0xAA);
+            vm.CheckerLightPreviewColor.G.Should().Be(0xBB);
+            vm.CheckerLightPreviewColor.B.Should().Be(0xCC);
+            vm.CanSaveAndApply.Should().BeTrue();
+
+            // Invalid dimensions
+            vm.DefaultCanvasWidth = 0;
+            vm.AreDimensionsValid.Should().BeFalse();
+            vm.DimensionsError.Should().Be(LocalizationService.Instance["Error_InvalidDimensions"]);
+            vm.CanSaveAndApply.Should().BeFalse();
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
     }
 
     [Fact]

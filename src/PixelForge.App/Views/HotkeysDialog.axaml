@@ -144,6 +144,14 @@
                                     <Border Classes="key-badge"><TextBlock Text="M" /></Border>
                                 </StackPanel>
                             </Grid>
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Grid.Column="0" Classes="hotkey-desc" Text="{Binding Loc[Hotkey_Transform]}" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                                    <Border Classes="key-badge"><TextBlock Text="Ctrl" /></Border>
+                                    <TextBlock Classes="key-separator" Text="+" />
+                                    <Border Classes="key-badge"><TextBlock Text="T" /></Border>
+                                </StackPanel>
+                            </Grid>
                         </StackPanel>
                     </Border>
 
@@ -245,6 +253,18 @@
                                         <Border Classes="key-badge"><TextBlock Text="G" /></Border>
                                     </StackPanel>
                                 </Grid>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Grid.Column="0" Classes="hotkey-desc" Text="{Binding Loc[Hotkey_FlipH]}" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                                        <Border Classes="key-badge"><TextBlock Text="Shift" /></Border>
+                                        <TextBlock Classes="key-separator" Text="+" />
+                                        <Border Classes="key-badge"><TextBlock Text="H" /></Border>
+                                    </StackPanel>
+                                </Grid>
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Grid.Column="0" Classes="hotkey-desc" Text="{Binding Loc[Hotkey_FlipV]}" />
+                                    <Border Grid.Column="1" Classes="key-badge"><TextBlock Text="V" /></Border>
+                                </Grid>
                             </StackPanel>
                         </Border>
 
@@ -263,7 +283,7 @@
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
                                         <Border Classes="key-badge"><TextBlock Text="Space + Drag" /></Border>
                                         <TextBlock Classes="key-separator" Text="/" />
-                                        <Border Classes="key-badge"><TextBlock Text="СКМ" /></Border>
+                                        <Border Classes="key-badge"><TextBlock Text="{Binding Loc[Hotkey_MiddleClick]}" /></Border>
                                     </StackPanel>
                                 </Grid>
                                 <Grid ColumnDefinitions="*,Auto">
@@ -271,7 +291,7 @@
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
                                         <Border Classes="key-badge"><TextBlock Text="Ctrl + / -" /></Border>
                                         <TextBlock Classes="key-separator" Text="/" />
-                                        <Border Classes="key-badge"><TextBlock Text="Колесо" /></Border>
+                                        <Border Classes="key-badge"><TextBlock Text="{Binding Loc[Hotkey_MouseWheel]}" /></Border>
                                     </StackPanel>
                                 </Grid>
                                 <Grid ColumnDefinitions="*,Auto">
@@ -346,9 +366,10 @@
                 <TextBlock Grid.Column="0" Text="{Binding Loc[Dlg_Hotkeys_EscNotice]}"
                            FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
                 <Button Name="CloseButton" Grid.Column="1" Content="{Binding Loc[Dlg_HotkeysClose]}"
+                        AutomationProperties.Name="{Binding Loc[Dlg_HotkeysClose]}"
                         Padding="20,8" CornerRadius="6"
                         Background="{DynamicResource AccentPrimaryBrush}"
-                        Foreground="#0A0E17" FontWeight="SemiBold" FontSize="12"
+                        Foreground="{DynamicResource TextOnAccentBrush}" FontWeight="SemiBold" FontSize="12"
                         IsDefault="True" IsCancel="True" />
             </Grid>
         </Grid>

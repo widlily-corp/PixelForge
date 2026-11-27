@@ -32,6 +32,16 @@ public partial class SettingsWindow : Window
         }
     }
 
+    protected override void OnClosed(EventArgs e)
+    {
+        if (_subscribedVm != null)
+        {
+            _subscribedVm.RequestClose -= OnRequestClose;
+            _subscribedVm = null;
+        }
+        base.OnClosed(e);
+    }
+
     private void OnRequestClose(object? sender, EventArgs e)
     {
         Close();

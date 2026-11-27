@@ -40,19 +40,6 @@ public class ToolViewModelNewToolsTests
         vm.SprayBrushTool.Should().NotBeNull();
         vm.Tools[CanvasToolType.ShadeBrush].Should().BeSameAs(vm.ShadeBrushTool);
         vm.Tools[CanvasToolType.SprayBrush].Should().BeSameAs(vm.SprayBrushTool);
-
-        // Assert - AvailableTools list
-        var shadeItem = vm.AvailableTools.FirstOrDefault(t => t.Type == CanvasToolType.ShadeBrush);
-        shadeItem.Should().NotBeNull();
-        shadeItem!.Name.Should().Be("Shade Brush");
-        shadeItem.Shortcut.Should().Be("H");
-        shadeItem.IconKey.Should().Be("IconShadeBrush");
-
-        var sprayItem = vm.AvailableTools.FirstOrDefault(t => t.Type == CanvasToolType.SprayBrush);
-        sprayItem.Should().NotBeNull();
-        sprayItem!.Name.Should().Be("Spray Brush");
-        sprayItem.Shortcut.Should().Be("A");
-        sprayItem.IconKey.Should().Be("IconSprayBrush");
     }
 
     [Fact]
@@ -96,7 +83,6 @@ public class ToolViewModelNewToolsTests
 
         // Assert
         vm.ActiveTool.Should().Be(toolType);
-        vm.ActiveToolItem.Type.Should().Be(toolType);
         vm.SupportsPixelPerfect.Should().Be(expectedSupportsPixelPerfect);
         vm.SupportsSpraySettings.Should().Be(expectedSupportsSpraySettings);
         vm.SupportsBrushSize.Should().Be(expectedSupportsBrushSize);
@@ -185,10 +171,34 @@ public class ToolViewModelNewToolsTests
 
         // Assert
         raisedProps.Should().Contain(nameof(ToolViewModel.ActiveTool));
-        raisedProps.Should().Contain(nameof(ToolViewModel.ActiveToolItem));
         raisedProps.Should().Contain(nameof(ToolViewModel.ActiveToolDisplayName));
         raisedProps.Should().Contain(nameof(ToolViewModel.SupportsSpraySettings));
         raisedProps.Should().Contain(nameof(ToolViewModel.SupportsPixelPerfect));
+    }
+
+    [Fact]
+    public void Dispose_UnsubscribesFromLocalizationChanges()
+    {
+        lock (_locSyncLock)
+        {
+            var vm = new ToolViewModel();
+            var raisedProps = new List<string>();
+            vm.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName != null) raisedProps.Add(e.PropertyName);
+            };
+
+            try
+            {
+                vm.Dispose();
+                LocalizationService.Instance.ToggleLanguage();
+                raisedProps.Should().BeEmpty();
+            }
+            finally
+            {
+                LocalizationService.Instance.SetLanguage(AppLanguage.Russian);
+            }
+        }
     }
 
     [Fact]

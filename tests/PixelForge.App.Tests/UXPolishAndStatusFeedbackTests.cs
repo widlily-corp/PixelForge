@@ -166,33 +166,117 @@ public class UXPolishAndStatusFeedbackTests
     public void LayerViewModel_Operations_EmitStatusFeedback()
     {
         // Arrange
+        var loc = PixelForge.Core.Localization.LocalizationService.Instance;
         var canvas = new PixelCanvas(32, 32);
         var undoRedo = new UndoRedoService();
-        var lvm = new LayerViewModel(canvas, undoRedo);
+        using var lvm = new LayerViewModel(canvas, undoRedo);
 
         var statusHistory = new List<string>();
         lvm.StatusRequested += (s, msg) => statusHistory.Add(msg);
 
         // Act 1: Add Layer
         lvm.AddLayer();
-        statusHistory.Should().Contain(msg => msg.Contains("Created Layer 2"));
+        statusHistory.Should().Contain(loc.Format("Msg_LayerAdded", "Layer 2"));
 
         // Act 2: Alpha lock
         lvm.ToggleAlphaLock();
         lvm.IsActiveLayerAlphaLocked.Should().BeTrue();
-        statusHistory.Should().Contain(msg => msg.Contains("Alpha Lock: enabled"));
+        statusHistory.Should().Contain(loc.Format("Msg_LayerAlphaLock", "Layer 2", loc["Text_Enabled"]));
 
         // Act 3: Toggle visibility
         lvm.ToggleVisibility(lvm.ActiveLayer);
-        statusHistory.Should().Contain(msg => msg.Contains("hidden"));
+        statusHistory.Should().Contain(loc.Format("Msg_LayerVisibility", "Layer 2", loc["Text_Hidden"]));
 
         // Act 4: Duplicate Layer
         lvm.DuplicateLayer();
-        statusHistory.Should().Contain(msg => msg.Contains("Duplicated"));
+        statusHistory.Should().Contain(loc.Format("Msg_LayerDuplicated", "Layer 2"));
 
         // Act 5: Merge Down
         lvm.MergeDown();
-        statusHistory.Should().Contain(msg => msg.Contains("Merged"));
+        statusHistory.Should().Contain(loc.Format("Msg_LayerMergedDown", "Layer 2 (Copy)"));
+    }
+
+    [Fact]
+    public void LayerViewModel_AlphaLockAndOpacity_SupportUndoRedoAndDisposal()
+    {
+        var canvas1 = new PixelCanvas(16, 16);
+        var canvas2 = new PixelCanvas(16, 16);
+        var undoRedo = new UndoRedoService();
+        var lvm = new LayerViewModel(canvas1, undoRedo);
+
+        // ToggleAlphaLock is undoable
+        lvm.ToggleAlphaLock();
+        canvas1.ActiveLayer!.IsAlphaLocked.Should().BeTrue();
+        undoRedo.CanUndo.Should().BeTrue();
+
+        undoRedo.Undo();
+        canvas1.ActiveLayer.IsAlphaLocked.Should().BeFalse();
+        lvm.IsActiveLayerAlphaLocked.Should().BeFalse();
+
+        undoRedo.Redo();
+        canvas1.ActiveLayer.IsAlphaLocked.Should().BeTrue();
+
+        // Discrete opacity change is undoable
+        lvm.ActiveLayerOpacity = 0.4f;
+        canvas1.ActiveLayer.Opacity.Should().BeApproximately(0.4f, 0.001f);
+
+        undoRedo.Undo();
+        canvas1.ActiveLayer.Opacity.Should().BeApproximately(1.0f, 0.001f);
+
+        // Interactive opacity edit coalesces into a single undo command
+        int undoCountBefore = undoRedo.UndoStack.Count;
+        lvm.BeginOpacityEdit();
+        lvm.ActiveLayerOpacity = 0.8f;
+        lvm.ActiveLayerOpacity = 0.6f;
+        lvm.ActiveLayerOpacity = 0.25f;
+        undoRedo.UndoStack.Count.Should().Be(undoCountBefore);
+
+        lvm.CommitOpacityEdit();
+        undoRedo.UndoStack.Count.Should().Be(undoCountBefore + 1);
+        canvas1.ActiveLayer.Opacity.Should().BeApproximately(0.25f, 0.001f);
+
+        undoRedo.Undo();
+        canvas1.ActiveLayer.Opacity.Should().BeApproximately(1.0f, 0.001f);
+
+        // Switching canvas unsubscribes old canvas events
+        lvm.SetCanvas(canvas2);
+        int layersChangedCount = 0;
+        lvm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(LayerViewModel.Layers)) layersChangedCount++;
+        };
+        canvas1.AddLayer("OldCanvasExtra");
+        layersChangedCount.Should().Be(0);
+
+        // Dispose unsubscribes current canvas events
+        lvm.Dispose();
+        canvas2.AddLayer("NewCanvasExtra");
+        layersChangedCount.Should().Be(0);
+    }
+
+    [Fact]
+    public void CanvasViewModel_NonSquareTileGrid_SyncsAndDisposesCleanly()
+    {
+        var canvas = new PixelCanvas(64, 64);
+        var vm = new CanvasViewModel(canvas);
+
+        vm.TileGridWidth = 32;
+        vm.TileGridHeight = 16;
+
+        vm.TileGridSettings.TileWidth.Should().Be(32);
+        vm.TileGridSettings.TileHeight.Should().Be(16);
+        vm.TileGridText.Should().Be("32 × 16 px");
+
+        vm.TileGridSettings.TileHeight = 24;
+        vm.TileGridHeight.Should().Be(24);
+        vm.TileGridText.Should().Be("32 × 24 px");
+
+        int propChangesAfterDispose = 0;
+        vm.Dispose();
+        vm.PropertyChanged += (_, _) => propChangesAfterDispose++;
+        vm.TileGridSettings.TileWidth = 48;
+        vm.Selection.Select(new SKRectI(0, 0, 8, 8));
+        propChangesAfterDispose.Should().Be(0);
     }
 
     [Fact]
