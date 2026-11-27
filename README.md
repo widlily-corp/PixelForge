@@ -9,12 +9,12 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.3.0-blue.svg" alt="Version 0.3.0" />
+  <img src="https://img.shields.io/badge/version-0.3.1-blue.svg" alt="Version 0.3.1" />
   <img src="https://img.shields.io/badge/.NET-8.0-purple.svg" alt=".NET 8.0" />
   <img src="https://img.shields.io/badge/Avalonia-11.1.3-informational.svg" alt="Avalonia 11" />
   <img src="https://img.shields.io/badge/Rendering-SkiaSharp-orange.svg" alt="SkiaSharp" />
   <img src="https://img.shields.io/badge/Installer-Inno%20Setup%20LZMA2-brightgreen.svg" alt="Inno Setup LZMA2" />
-  <img src="https://img.shields.io/badge/Tests-736%20passed-success.svg" alt="Tests 736 passed" />
+  <img src="https://img.shields.io/badge/Tests-928%20passed-success.svg" alt="Tests 928 passed" />
   <img src="https://img.shields.io/badge/License-Apache--2.0-green.svg" alt="Apache 2.0 License" />
   <img src="https://img.shields.io/badge/Platform-Windows%20x64-lightgrey.svg" alt="Windows x64" />
 </p>
@@ -27,7 +27,7 @@
 - **Архитектура Cel-Layer Matrix:** Слои как непрерывные горизонтальные дорожки и кадры как дискретные временные шаги. На пересечении слоя и кадра находится Cel со своим пиксельным буфером.
 - **Индивидуальная длительность кадров:** Настройка длительности для каждого кадра в миллисекундах (от 10 мс до 5000 мс).
 - **Теги анимации (Animation Tags):** Разметка диапазонов кадров (Idle, Walk, Attack, Jump) с индивидуальными цветами и режимами зацикливания (*Forward*, *Reverse*, *Ping-Pong*).
-- **Сворачиваемый нижний док (Timeline Dock):** Транспортная панель с управлением воспроизведением, навигацией по кадрам, зумом таймлайна и регулировкой высоты через `GridSplitter` (<kbd>Tab</kbd>).
+- **Сворачиваемый нижний док (Timeline Dock):** Транспортная панель с управлением воспроизведением, навигацией по кадрам, зумом таймлайна и регулировкой высоты через `GridSplitter` (<kbd>F4</kbd>).
 
 ### 🧅 Аппаратная луковая шелуха (Zero-Alloc Onion Skinning)
 - **Цветовой тинтинг со снижением прозрачности:** Предыдущие кадры подсвечиваются полупрозрачным красным оттенком, будущие — синим оттенком с прогрессивным затуханием прозрачности.
@@ -70,13 +70,13 @@
 | **Паттерн-кисть (Pattern Brush)** | <kbd>P</kbd> | Рисование дизерингом и 8×8 текстурами |
 | **Волшебная палочка (Magic Wand)** | <kbd>W</kbd> | Выделение пикселей по цвету |
 | **Воспроизведение / Пауза** | <kbd>Space</kbd> / <kbd>Enter</kbd> | Запуск и остановка анимации |
-| **Следующий / Предыдущий кадр** | <kbd>.</kbd> / <kbd>,</kbd> | Шаг вперед / назад по таймлайну |
+| **Следующий / Предыдущий кадр** | <kbd>Alt+.</kbd> / <kbd>Alt+,</kbd> | Шаг вперед / назад по таймлайну |
 | **Первый / Последний кадр** | <kbd>Home</kbd> / <kbd>End</kbd> | Переход к началу или концу анимации |
 | **Новый кадр** | <kbd>F6</kbd> / <kbd>Alt+N</kbd> | Создание нового кадра на таймлайне |
 | **Дублировать кадр** | <kbd>F5</kbd> | Клонирование текущего кадра со всеми слоями |
 | **Удалить кадр** | <kbd>Delete</kbd> | Удаление активного кадра |
 | **Луковая шелуха (Onion Skin)** | <kbd>O</kbd> | Включение/выключение калек соседних кадров |
-| **Скрыть / Показать таймлайн** | <kbd>Tab</kbd> | Сворачивание нижней панели анимации |
+| **Скрыть / Показать таймлайн** | <kbd>F4</kbd> | Сворачивание нижней панели анимации |
 | **Тайловый режим (Seamless 3x3)** | <kbd>F10</kbd> | Включение сетки 3×3 для бесшовных текстур |
 | **Отмена / Повтор** | <kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd> | Разреженная история изменений |
 
@@ -96,7 +96,7 @@ cd PixelForge
 # Сборка проекта в Release
 dotnet build PixelForge.sln -c Release
 
-# Запуск тестов (736 тестов; единый источник версии — Directory.Build.props)
+# Запуск тестов (928 тестов; единый источник версии — Directory.Build.props)
 dotnet test PixelForge.sln -c Release
 
 # Запуск редактора
