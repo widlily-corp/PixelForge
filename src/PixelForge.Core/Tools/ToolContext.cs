@@ -4,6 +4,11 @@ using PixelForge.Core.Models;
 namespace PixelForge.Core.Tools;
 
 /// <summary>
+/// Delegate for allocation-free symmetric point callbacks carrying a mutable state struct.
+/// </summary>
+public delegate void SymmetricPointHandler<TState>(ref TState state, int x, int y);
+
+/// <summary>
 /// Execution context provided to canvas tools during interactive manipulation.
 /// </summary>
 public class ToolContext
@@ -164,12 +169,9 @@ public class ToolContext
     /// </summary>
     public int GetSymmetricX(int x)
     {
-        if (SymmetryAxisX == Canvas.Width / 2)
-        {
-            return Canvas.Width - 1 - x;
-        }
-
-        return 2 * SymmetryAxisX - x;
+        return (Canvas.Width & 1) == 0
+            ? 2 * SymmetryAxisX - 1 - x
+            : 2 * SymmetryAxisX - x;
     }
 
     /// <summary>
@@ -177,46 +179,83 @@ public class ToolContext
     /// </summary>
     public int GetSymmetricY(int y)
     {
-        if (SymmetryAxisY == Canvas.Height / 2)
-        {
-            return Canvas.Height - 1 - y;
-        }
-
-        return 2 * SymmetryAxisY - y;
+        return (Canvas.Height & 1) == 0
+            ? 2 * SymmetryAxisY - 1 - y
+            : 2 * SymmetryAxisY - y;
     }
 
     /// <summary>
-    /// Invokes the action for the given coordinate and all valid reflected symmetry coordinates.
+    /// Invokes the action for the given coordinate and all valid reflected symmetry coordinates,
+    /// validating canvas bounds independently per point.
     /// </summary>
     public void ForEachSymmetricPoint(int x, int y, Action<int, int> action)
     {
-        if ((uint)x >= (uint)Canvas.Width || (uint)y >= (uint)Canvas.Height)
-        {
-            return;
-        }
+        ArgumentNullException.ThrowIfNull(action);
 
-        action(x, y);
+        Span<(int X, int Y)> points = stackalloc (int, int)[4];
+        int count = GetSymmetricPoints(x, y, points);
+        for (int i = 0; i < count; i++)
+        {
+            action(points[i].X, points[i].Y);
+        }
+    }
+
+    /// <summary>
+    /// Invokes the handler with a mutable state struct for the given coordinate and all valid reflected symmetry coordinates
+    /// without heap allocations.
+    /// </summary>
+    public void ForEachSymmetricPoint<TState>(int x, int y, ref TState state, SymmetricPointHandler<TState> action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+
+        Span<(int X, int Y)> points = stackalloc (int, int)[4];
+        int count = GetSymmetricPoints(x, y, points);
+        for (int i = 0; i < count; i++)
+        {
+            action(ref state, points[i].X, points[i].Y);
+        }
+    }
+
+    /// <summary>
+    /// Populates <paramref name="destination"/> (length >= 4) with the given coordinate and all valid reflected symmetry coordinates,
+    /// validating canvas bounds independently per point, and returns the number of points written.
+    /// </summary>
+    public int GetSymmetricPoints(int x, int y, Span<(int X, int Y)> destination)
+    {
+        int w = Canvas.Width;
+        int h = Canvas.Height;
+
+        bool validX = (uint)x < (uint)w;
+        bool validY = (uint)y < (uint)h;
 
         int sx = SymmetryX ? GetSymmetricX(x) : x;
         int sy = SymmetryY ? GetSymmetricY(y) : y;
 
-        bool validSx = SymmetryX && sx >= 0 && sx < Canvas.Width && sx != x;
-        bool validSy = SymmetryY && sy >= 0 && sy < Canvas.Height && sy != y;
+        bool validSx = SymmetryX && (uint)sx < (uint)w && sx != x;
+        bool validSy = SymmetryY && (uint)sy < (uint)h && sy != y;
 
-        if (validSx)
+        int count = 0;
+        if (validX && validY && count < destination.Length)
         {
-            action(sx, y);
+            destination[count++] = (x, y);
         }
 
-        if (validSy)
+        if (validSx && validY && count < destination.Length)
         {
-            action(x, sy);
+            destination[count++] = (sx, y);
         }
 
-        if (validSx && validSy)
+        if (validX && validSy && count < destination.Length)
         {
-            action(sx, sy);
+            destination[count++] = (x, sy);
         }
+
+        if (validSx && validSy && count < destination.Length)
+        {
+            destination[count++] = (sx, sy);
+        }
+
+        return count;
     }
 
     /// <summary>
@@ -224,25 +263,29 @@ public class ToolContext
     /// </summary>
     public IEnumerable<(int X, int Y)> GetSymmetricPoints(int x, int y)
     {
-        if ((uint)x >= (uint)Canvas.Width || (uint)y >= (uint)Canvas.Height)
-        {
-            yield break;
-        }
+        int w = Canvas.Width;
+        int h = Canvas.Height;
 
-        yield return (x, y);
+        bool validX = (uint)x < (uint)w;
+        bool validY = (uint)y < (uint)h;
+
+        if (validX && validY)
+        {
+            yield return (x, y);
+        }
 
         int sx = SymmetryX ? GetSymmetricX(x) : x;
         int sy = SymmetryY ? GetSymmetricY(y) : y;
 
-        bool validSx = SymmetryX && sx >= 0 && sx < Canvas.Width && sx != x;
-        bool validSy = SymmetryY && sy >= 0 && sy < Canvas.Height && sy != y;
+        bool validSx = SymmetryX && (uint)sx < (uint)w && sx != x;
+        bool validSy = SymmetryY && (uint)sy < (uint)h && sy != y;
 
-        if (validSx)
+        if (validSx && validY)
         {
             yield return (sx, y);
         }
 
-        if (validSy)
+        if (validX && validSy)
         {
             yield return (x, sy);
         }

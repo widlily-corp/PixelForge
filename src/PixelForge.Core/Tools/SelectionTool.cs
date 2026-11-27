@@ -16,6 +16,9 @@ public class SelectionTool : ITool
 {
     private static SelectionClipboardData? _clipboard;
 
+    private readonly List<(int X, int Y, PixelColor Color)> _previewPixels = new();
+    private readonly List<PixelDelta> _deltas = new();
+
     private bool _isSelecting;
     private bool _isMoving;
     private int _startX;
@@ -112,84 +115,144 @@ public class SelectionTool : ITool
             _currentX = x;
             _currentY = y;
 
-            int minX = Math.Clamp(Math.Min(_startX, _currentX), 0, ctx.Canvas.Width - 1);
-            int maxX = Math.Clamp(Math.Max(_startX, _currentX), 0, ctx.Canvas.Width - 1);
-            int minY = Math.Clamp(Math.Min(_startY, _currentY), 0, ctx.Canvas.Height - 1);
-            int maxY = Math.Clamp(Math.Max(_startY, _currentY), 0, ctx.Canvas.Height - 1);
+            int rawMinX = Math.Min(_startX, _currentX);
+            int rawMaxX = Math.Max(_startX, _currentX);
+            int rawMinY = Math.Min(_startY, _currentY);
+            int rawMaxY = Math.Max(_startY, _currentY);
 
-            int width = maxX - minX + 1;
-            int height = maxY - minY + 1;
-
-            if (width > 0 && height > 0)
-            {
-                var rect = new SKRectI(minX, minY, minX + width, minY + height);
-                ctx.Selection.Select(rect);
-            }
-            else
+            if (rawMaxX < 0 || rawMinX >= ctx.Canvas.Width || rawMaxY < 0 || rawMinY >= ctx.Canvas.Height)
             {
                 ctx.Selection.Clear();
             }
+            else
+            {
+                int minX = Math.Clamp(rawMinX, 0, ctx.Canvas.Width - 1);
+                int maxX = Math.Clamp(rawMaxX, 0, ctx.Canvas.Width - 1);
+                int minY = Math.Clamp(rawMinY, 0, ctx.Canvas.Height - 1);
+                int maxY = Math.Clamp(rawMaxY, 0, ctx.Canvas.Height - 1);
+
+                int width = maxX - minX + 1;
+                int height = maxY - minY + 1;
+
+                if (width > 0 && height > 0)
+                {
+                    var rect = new SKRectI(minX, minY, minX + width, minY + height);
+                    ctx.Selection.Select(rect);
+                }
+                else
+                {
+                    ctx.Selection.Clear();
+                }
+            }
 
             _isSelecting = false;
+            _previewPixels.Clear();
         }
+    }
+
+    public void OnCanceled(ToolContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        if (_isMoving)
+        {
+            ctx.Selection.OffsetX = _initialOffsetX;
+            ctx.Selection.OffsetY = _initialOffsetY;
+            _isMoving = false;
+        }
+
+        _isSelecting = false;
+        _previewPixels.Clear();
     }
 
     public IReadOnlyList<(int X, int Y, PixelColor Color)> GetPreviewPixels(ToolContext ctx)
     {
         ArgumentNullException.ThrowIfNull(ctx);
 
+        int canvasW = ctx.Canvas.Width;
+        int canvasH = ctx.Canvas.Height;
+
         if (_isSelecting)
         {
-            var list = new List<(int X, int Y, PixelColor Color)>();
+            _previewPixels.Clear();
             int minX = Math.Min(_startX, _currentX);
             int maxX = Math.Max(_startX, _currentX);
             int minY = Math.Min(_startY, _currentY);
             int maxY = Math.Max(_startY, _currentY);
 
-            for (int x = minX; x <= maxX; x++)
+            int clampedMinX = Math.Max(0, minX);
+            int clampedMaxX = Math.Min(canvasW - 1, maxX);
+            int clampedMinY = Math.Max(0, minY);
+            int clampedMaxY = Math.Min(canvasH - 1, maxY);
+
+            if (clampedMinX <= clampedMaxX)
             {
-                list.Add((x, minY, PixelColor.Cyan));
-                if (minY != maxY)
+                bool drawTop = (uint)minY < (uint)canvasH;
+                bool drawBottom = minY != maxY && (uint)maxY < (uint)canvasH;
+                if (drawTop || drawBottom)
                 {
-                    list.Add((x, maxY, PixelColor.Cyan));
-                }
-            }
-
-            for (int y = minY + 1; y < maxY; y++)
-            {
-                list.Add((minX, y, PixelColor.Cyan));
-                if (minX != maxX)
-                {
-                    list.Add((maxX, y, PixelColor.Cyan));
-                }
-            }
-
-            return list;
-        }
-
-        if (ctx.Selection.IsActive && ctx.Selection.IsFloating && ctx.Selection.Pixels.Length > 0)
-        {
-            var list = new List<(int X, int Y, PixelColor Color)>(ctx.Selection.Pixels.Length);
-            int w = ctx.Selection.Bounds.Width;
-            int h = ctx.Selection.Bounds.Height;
-            int destX = ctx.Selection.Bounds.Left + ctx.Selection.OffsetX;
-            int destY = ctx.Selection.Bounds.Top + ctx.Selection.OffsetY;
-
-            for (int y = 0; y < h; y++)
-            {
-                int py = destY + y;
-                for (int x = 0; x < w; x++)
-                {
-                    int px = destX + x;
-                    var color = ctx.Selection.Pixels[y * w + x];
-                    if (color.A > 0)
+                    for (int x = clampedMinX; x <= clampedMaxX; x++)
                     {
-                        list.Add((px, py, color));
+                        if (drawTop) _previewPixels.Add((x, minY, PixelColor.Cyan));
+                        if (drawBottom) _previewPixels.Add((x, maxY, PixelColor.Cyan));
                     }
                 }
             }
 
-            return list;
+            int innerMinY = Math.Max(0, minY + 1);
+            int innerMaxY = Math.Min(canvasH - 1, maxY - 1);
+            if (innerMinY <= innerMaxY)
+            {
+                bool drawLeft = (uint)minX < (uint)canvasW;
+                bool drawRight = minX != maxX && (uint)maxX < (uint)canvasW;
+                if (drawLeft || drawRight)
+                {
+                    for (int y = innerMinY; y <= innerMaxY; y++)
+                    {
+                        if (drawLeft) _previewPixels.Add((minX, y, PixelColor.Cyan));
+                        if (drawRight) _previewPixels.Add((maxX, y, PixelColor.Cyan));
+                    }
+                }
+            }
+
+            return _previewPixels;
+        }
+
+        if (ctx.Selection.IsActive && ctx.Selection.IsFloating && ctx.Selection.Pixels.Length > 0)
+        {
+            _previewPixels.Clear();
+            int w = ctx.Selection.Bounds.Width;
+            int h = ctx.Selection.Bounds.Height;
+            bool hasMask = ctx.Selection.Mask != null && ctx.Selection.Mask.Length == w * h;
+            int destX = ctx.Selection.Bounds.Left + ctx.Selection.OffsetX;
+            int destY = ctx.Selection.Bounds.Top + ctx.Selection.OffsetY;
+
+            int yStart = Math.Max(0, -destY);
+            int yEnd = Math.Min(h, canvasH - destY);
+            int xStart = Math.Max(0, -destX);
+            int xEnd = Math.Min(w, canvasW - destX);
+
+            for (int y = yStart; y < yEnd; y++)
+            {
+                int py = destY + y;
+                int rowOffset = y * w;
+                for (int x = xStart; x < xEnd; x++)
+                {
+                    int idx = rowOffset + x;
+                    if (hasMask && !ctx.Selection.Mask![idx])
+                    {
+                        continue;
+                    }
+
+                    var color = ctx.Selection.Pixels[idx];
+                    if (color.A > 0)
+                    {
+                        _previewPixels.Add((destX + x, py, color));
+                    }
+                }
+            }
+
+            return _previewPixels;
         }
 
         return Array.Empty<(int X, int Y, PixelColor Color)>();
@@ -209,21 +272,42 @@ public class SelectionTool : ITool
 
         int w = ctx.Selection.Bounds.Width;
         int h = ctx.Selection.Bounds.Height;
+        bool hasMask = ctx.Selection.Mask != null && ctx.Selection.Mask.Length == w * h;
         var copy = new PixelColor[w * h];
 
         if (ctx.Selection.IsFloating && ctx.Selection.Pixels.Length == w * h)
         {
-            Array.Copy(ctx.Selection.Pixels, copy, copy.Length);
+            if (hasMask)
+            {
+                for (int i = 0; i < copy.Length; i++)
+                {
+                    if (ctx.Selection.Mask![i])
+                    {
+                        copy[i] = ctx.Selection.Pixels[i];
+                    }
+                }
+            }
+            else
+            {
+                Array.Copy(ctx.Selection.Pixels, copy, copy.Length);
+            }
         }
         else
         {
             for (int y = 0; y < h; y++)
             {
                 int srcY = ctx.Selection.Bounds.Top + y;
+                int rowOffset = y * w;
                 for (int x = 0; x < w; x++)
                 {
+                    int idx = rowOffset + x;
+                    if (hasMask && !ctx.Selection.Mask![idx])
+                    {
+                        continue;
+                    }
+
                     int srcX = ctx.Selection.Bounds.Left + x;
-                    copy[y * w + x] = ctx.ActiveLayer.GetPixel(srcX, srcY);
+                    copy[idx] = ctx.ActiveLayer.GetPixel(srcX, srcY);
                 }
             }
         }
@@ -276,7 +360,7 @@ public class SelectionTool : ITool
     }
 
     /// <summary>
-    /// Clears selected pixels to transparent and records undo deltas.
+    /// Clears selected pixels to transparent and records reversible undo deltas + selection state.
     /// </summary>
     public void Delete(ToolContext ctx)
     {
@@ -287,83 +371,141 @@ public class SelectionTool : ITool
             return;
         }
 
+        var before = SelectionSnapshot.Capture(ctx.Selection);
+        var after = SelectionSnapshot.Empty;
+
         if (ctx.Selection.IsFloating)
         {
-            ctx.Selection.Clear();
+            ExecuteSelectionCommand(ctx, Array.Empty<PixelDelta>(), before, after, "Delete Floating Selection");
             return;
         }
 
         int w = ctx.Selection.Bounds.Width;
         int h = ctx.Selection.Bounds.Height;
-        var deltas = new List<PixelDelta>();
+        bool hasMask = ctx.Selection.Mask != null && ctx.Selection.Mask.Length == w * h;
+        int canvasW = ctx.Canvas.Width;
+        int canvasH = ctx.Canvas.Height;
+        _deltas.Clear();
 
         for (int y = 0; y < h; y++)
         {
             int py = ctx.Selection.Bounds.Top + y;
+            if ((uint)py >= (uint)canvasH) continue;
+
+            int rowOffset = y * w;
             for (int x = 0; x < w; x++)
             {
+                if (hasMask && !ctx.Selection.Mask![rowOffset + x])
+                {
+                    continue;
+                }
+
                 int px = ctx.Selection.Bounds.Left + x;
+                if ((uint)px >= (uint)canvasW) continue;
+
                 var oldColor = ctx.ActiveLayer.GetPixel(px, py);
+                if (ctx.ActiveLayer.IsAlphaLocked && oldColor.A == 0)
+                {
+                    continue;
+                }
+
                 if (oldColor != PixelColor.Transparent)
                 {
-                    deltas.Add(new PixelDelta(px, py, oldColor, PixelColor.Transparent));
-                    ctx.ActiveLayer.SetPixel(px, py, PixelColor.Transparent);
+                    _deltas.Add(new PixelDelta(px, py, oldColor, PixelColor.Transparent));
                 }
             }
         }
 
-        if (deltas.Count > 0)
+        if (_deltas.Count > 0)
         {
-            var command = new DrawPixelsCommand(ctx.ActiveLayer, deltas.ToArray(), ctx.Canvas, ctx.Canvas?.CurrentFrameIndex, "Delete Selection");
-            ctx.History.ExecuteCommand(command);
+            var deltaArray = _deltas.ToArray();
+            _deltas.Clear();
+            ExecuteSelectionCommand(ctx, deltaArray, before, after, "Delete Selection");
         }
-
-        ctx.Selection.Clear();
+        else
+        {
+            ctx.Selection.Clear();
+        }
     }
 
     /// <summary>
-    /// Lifts selected pixels from the active layer into the floating selection and records undo deltas.
+    /// Lifts selected pixels from the active layer into the floating selection and records reversible undo state.
     /// </summary>
     public void Lift(ToolContext ctx)
     {
         ArgumentNullException.ThrowIfNull(ctx);
 
-        if (!ctx.Selection.IsActive || ctx.Selection.IsFloating)
+        if (!ctx.Selection.IsActive || ctx.Selection.IsFloating || ctx.Selection.Bounds.Width <= 0 || ctx.Selection.Bounds.Height <= 0)
         {
             return;
         }
 
         int w = ctx.Selection.Bounds.Width;
         int h = ctx.Selection.Bounds.Height;
-        var deltas = new List<PixelDelta>();
+        bool hasMask = ctx.Selection.Mask != null && ctx.Selection.Mask.Length == w * h;
+        int canvasW = ctx.Canvas.Width;
+        int canvasH = ctx.Canvas.Height;
+
+        var before = SelectionSnapshot.Capture(ctx.Selection);
+        var capturedPixels = new PixelColor[w * h];
+        _deltas.Clear();
 
         for (int y = 0; y < h; y++)
         {
             int py = ctx.Selection.Bounds.Top + y;
+            int rowOffset = y * w;
             for (int x = 0; x < w; x++)
             {
+                int idx = rowOffset + x;
+                if (hasMask && !ctx.Selection.Mask![idx])
+                {
+                    continue;
+                }
+
                 int px = ctx.Selection.Bounds.Left + x;
+                if ((uint)px >= (uint)canvasW || (uint)py >= (uint)canvasH)
+                {
+                    continue;
+                }
+
                 var oldColor = ctx.ActiveLayer.GetPixel(px, py);
+                capturedPixels[idx] = oldColor;
+                if (ctx.ActiveLayer.IsAlphaLocked && oldColor.A == 0)
+                {
+                    continue;
+                }
+
                 if (oldColor != PixelColor.Transparent)
                 {
-                    deltas.Add(new PixelDelta(px, py, oldColor, PixelColor.Transparent));
+                    _deltas.Add(new PixelDelta(px, py, oldColor, PixelColor.Transparent));
                 }
             }
         }
 
-        ctx.Selection.Lift(ctx.ActiveLayer);
+        var deltaArray = _deltas.Count > 0 ? _deltas.ToArray() : Array.Empty<PixelDelta>();
+        _deltas.Clear();
 
-        if (deltas.Count > 0)
-        {
-            var command = new DrawPixelsCommand(ctx.ActiveLayer, deltas.ToArray(), ctx.Canvas, ctx.Canvas?.CurrentFrameIndex, "Lift Selection");
-            ctx.History.ExecuteCommand(command);
-        }
+        var after = new SelectionSnapshot(
+            ctx.Selection.Bounds,
+            capturedPixels,
+            before.Mask,
+            IsActive: true,
+            IsFloating: true,
+            OffsetX: 0,
+            OffsetY: 0);
+
+        ExecuteSelectionCommand(ctx, deltaArray, before, after, "Lift Selection");
     }
 
     /// <summary>
-    /// Stamps floating selection onto the active layer and records undo deltas.
+    /// Stamps floating selection onto the active layer and records reversible undo deltas.
     /// </summary>
     public void Stamp(ToolContext ctx)
+    {
+        StampWithHistory(ctx, _deltas);
+    }
+
+    internal static void StampWithHistory(ToolContext ctx, List<PixelDelta>? scratchDeltas = null)
     {
         ArgumentNullException.ThrowIfNull(ctx);
 
@@ -374,35 +516,67 @@ public class SelectionTool : ITool
 
         int w = ctx.Selection.Bounds.Width;
         int h = ctx.Selection.Bounds.Height;
+        if (w <= 0 || h <= 0 || ctx.Selection.Pixels.Length != w * h)
+        {
+            return;
+        }
+
+        bool hasMask = ctx.Selection.Mask != null && ctx.Selection.Mask.Length == w * h;
         int destStartX = ctx.Selection.Bounds.Left + ctx.Selection.OffsetX;
         int destStartY = ctx.Selection.Bounds.Top + ctx.Selection.OffsetY;
-        var deltas = new List<PixelDelta>();
+        int canvasW = ctx.Canvas.Width;
+        int canvasH = ctx.Canvas.Height;
+
+        var before = SelectionSnapshot.Capture(ctx.Selection);
+        var deltas = scratchDeltas ?? new List<PixelDelta>();
+        deltas.Clear();
 
         for (int y = 0; y < h; y++)
         {
             int dstY = destStartY + y;
+            if ((uint)dstY >= (uint)canvasH) continue;
+
+            int rowOffset = y * w;
             for (int x = 0; x < w; x++)
             {
-                int dstX = destStartX + x;
-                var newColor = ctx.Selection.Pixels[y * w + x];
-                if (newColor.A > 0 && (uint)dstX < (uint)ctx.Canvas.Width && (uint)dstY < (uint)ctx.Canvas.Height)
+                int idx = rowOffset + x;
+                if (hasMask && !ctx.Selection.Mask![idx])
                 {
-                    var oldColor = ctx.ActiveLayer.GetPixel(dstX, dstY);
-                    if (oldColor != newColor)
-                    {
-                        deltas.Add(new PixelDelta(dstX, dstY, oldColor, newColor));
-                    }
+                    continue;
+                }
+
+                int dstX = destStartX + x;
+                if ((uint)dstX >= (uint)canvasW) continue;
+
+                var newColor = ctx.Selection.Pixels[idx];
+                if (newColor.A == 0) continue;
+
+                var oldColor = ctx.ActiveLayer.GetPixel(dstX, dstY);
+                if (ctx.ActiveLayer.IsAlphaLocked && oldColor.A == 0)
+                {
+                    continue;
+                }
+
+                if (oldColor != newColor)
+                {
+                    deltas.Add(new PixelDelta(dstX, dstY, oldColor, newColor));
                 }
             }
         }
 
-        ctx.Selection.Stamp(ctx.ActiveLayer);
+        var deltaArray = deltas.Count > 0 ? deltas.ToArray() : Array.Empty<PixelDelta>();
+        deltas.Clear();
 
-        if (deltas.Count > 0)
-        {
-            var command = new DrawPixelsCommand(ctx.ActiveLayer, deltas.ToArray(), ctx.Canvas, ctx.Canvas?.CurrentFrameIndex, "Stamp Floating Selection");
-            ctx.History.ExecuteCommand(command);
-        }
+        var after = new SelectionSnapshot(
+            ctx.Selection.Bounds,
+            before.Pixels,
+            before.Mask,
+            IsActive: true,
+            IsFloating: false,
+            OffsetX: 0,
+            OffsetY: 0);
+
+        ExecuteSelectionCommand(ctx, deltaArray, before, after, "Stamp Floating Selection");
     }
 
     /// <summary>
@@ -418,5 +592,124 @@ public class SelectionTool : ITool
         }
 
         ctx.Selection.Clear();
+    }
+
+    private static void ExecuteSelectionCommand(
+        ToolContext ctx,
+        IReadOnlyList<PixelDelta> deltas,
+        SelectionSnapshot before,
+        SelectionSnapshot after,
+        string description)
+    {
+        var command = new SelectionMutationCommand(
+            ctx.ActiveLayer,
+            ctx.Selection,
+            deltas,
+            before,
+            after,
+            ctx.Canvas,
+            ctx.Canvas?.CurrentFrameIndex,
+            description);
+
+        if (ctx.History != null)
+        {
+            ctx.History.ExecuteCommand(command);
+        }
+        else
+        {
+            command.Execute();
+        }
+    }
+
+    internal readonly record struct SelectionSnapshot(
+        SKRectI Bounds,
+        PixelColor[] Pixels,
+        bool[]? Mask,
+        bool IsActive,
+        bool IsFloating,
+        int OffsetX,
+        int OffsetY)
+    {
+        public static SelectionSnapshot Empty => new(
+            SKRectI.Empty,
+            Array.Empty<PixelColor>(),
+            null,
+            false,
+            false,
+            0,
+            0);
+
+        public static SelectionSnapshot Capture(SelectionModel sel) => new(
+            sel.Bounds,
+            sel.Pixels.Length > 0 ? (PixelColor[])sel.Pixels.Clone() : Array.Empty<PixelColor>(),
+            sel.Mask != null ? (bool[])sel.Mask.Clone() : null,
+            sel.IsActive,
+            sel.IsFloating,
+            sel.OffsetX,
+            sel.OffsetY);
+
+        public void Restore(SelectionModel sel)
+        {
+            sel.Bounds = Bounds;
+            sel.Pixels = Pixels.Length > 0 ? (PixelColor[])Pixels.Clone() : Array.Empty<PixelColor>();
+            sel.Mask = Mask != null ? (bool[])Mask.Clone() : null;
+            sel.IsActive = IsActive;
+            sel.IsFloating = IsFloating;
+            sel.OffsetX = OffsetX;
+            sel.OffsetY = OffsetY;
+        }
+    }
+
+    private sealed class SelectionMutationCommand(
+        Layer layer,
+        SelectionModel selection,
+        IReadOnlyList<PixelDelta> deltas,
+        SelectionSnapshot before,
+        SelectionSnapshot after,
+        PixelCanvas? canvas,
+        int? frameIndex,
+        string description) : IUndoableCommand
+    {
+        public string Description { get; } = description;
+
+        public void Execute()
+        {
+            if (canvas != null && frameIndex.HasValue && canvas.CurrentFrameIndex != frameIndex.Value)
+            {
+                canvas.SwitchToFrame(frameIndex.Value);
+            }
+
+            if (deltas.Count > 0)
+            {
+                for (int i = 0; i < deltas.Count; i++)
+                {
+                    var d = deltas[i];
+                    layer.SetPixelRaw(d.X, d.Y, d.NewColor);
+                }
+                layer.Invalidate();
+            }
+
+            after.Restore(selection);
+        }
+
+        public void Undo()
+        {
+            if (canvas != null && frameIndex.HasValue && canvas.CurrentFrameIndex != frameIndex.Value)
+            {
+                canvas.SwitchToFrame(frameIndex.Value);
+            }
+
+            if (deltas.Count > 0)
+            {
+                for (int i = 0; i < deltas.Count; i++)
+                {
+                    var d = deltas[i];
+                    layer.SetPixelRaw(d.X, d.Y, d.OldColor);
+                }
+                layer.Invalidate();
+            }
+
+            before.Restore(selection);
+        }
     }
 }

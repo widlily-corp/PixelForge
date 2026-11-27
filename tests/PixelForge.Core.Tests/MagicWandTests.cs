@@ -277,4 +277,81 @@ public class MagicWandTests
         tool.SelectedPixels.Should().ContainSingle().Which.Should().Be((1, 1));
         ctx.Selection.IsFloating.Should().BeFalse();
     }
+
+    [Fact]
+    public void MagicWandTool_Select_PopulatesSelectionMaskAndExcludesUnmatchedPixelsInsideBounds()
+    {
+        var ctx = CreateContext(6, 6);
+        var layer = ctx.ActiveLayer;
+        layer.SetPixel(1, 1, PixelColor.Red);
+        layer.SetPixel(1, 2, PixelColor.Yellow);
+        layer.SetPixel(1, 3, PixelColor.Red);
+
+        var tool = new MagicWandTool(tolerance: 0, contiguous: false);
+        tool.OnPointerDown(ctx, 1, 1);
+
+        ctx.Selection.Mask.Should().NotBeNull();
+        ctx.Selection.Contains(1, 1).Should().BeTrue();
+        ctx.Selection.Contains(1, 2).Should().BeFalse();
+        ctx.Selection.Contains(1, 3).Should().BeTrue();
+    }
+
+    [Fact]
+    public void MagicWandTool_SymmetryWithDifferentSeedColors_SelectsBothSymmetricRegions()
+    {
+        var ctx = CreateContext(8, 8);
+        ctx.SymmetryX = true;
+        ctx.SymmetryAxisX = 4;
+
+        ctx.ActiveLayer.SetPixel(2, 2, PixelColor.Red);
+        ctx.ActiveLayer.SetPixel(5, 2, PixelColor.Blue);
+
+        var tool = new MagicWandTool(tolerance: 0, contiguous: true);
+        tool.OnPointerDown(ctx, 2, 2);
+
+        tool.SelectedPixels.Should().Contain((2, 2));
+        tool.SelectedPixels.Should().Contain((5, 2));
+    }
+
+    [Fact]
+    public void MagicWandTool_OutOfBoundsClick_StampsFloatingSelectionBeforeClearing()
+    {
+        var ctx = CreateContext(8, 8);
+        ctx.Selection.Select(new SkiaSharp.SKRectI(0, 0, 1, 1), new[] { PixelColor.Blue });
+        ctx.Selection.IsFloating = true;
+        ctx.Selection.OffsetX = 3;
+        ctx.Selection.OffsetY = 4;
+
+        var tool = new MagicWandTool();
+        tool.OnPointerDown(ctx, -1, -1);
+
+        ctx.ActiveLayer.GetPixel(3, 4).Should().Be(PixelColor.Blue);
+        ctx.Selection.IsActive.Should().BeFalse();
+        ctx.Selection.IsFloating.Should().BeFalse();
+    }
+
+    [Fact]
+    public void MagicWandTool_ContextToleranceAndContiguousUpdates_SyncCleanly()
+    {
+        var ctx = CreateContext(8, 8);
+        ctx.ActiveLayer.SetPixel(1, 1, new PixelColor(200, 0, 0, 255));
+        ctx.ActiveLayer.SetPixel(1, 2, new PixelColor(190, 0, 0, 255));
+        ctx.ActiveLayer.SetPixel(6, 6, new PixelColor(195, 0, 0, 255));
+
+        var tool = new MagicWandTool();
+        ctx.FillTolerance = 20;
+        ctx.FillContiguous = false;
+
+        tool.OnPointerDown(ctx, 1, 1);
+        tool.Tolerance.Should().Be(20);
+        tool.Contiguous.Should().BeFalse();
+        tool.SelectedPixels.Should().Contain((6, 6));
+
+        ctx.FillTolerance = 0;
+        ctx.FillContiguous = true;
+        tool.OnPointerDown(ctx, 1, 1);
+        tool.Tolerance.Should().Be(0);
+        tool.Contiguous.Should().BeTrue();
+        tool.SelectedPixels.Should().ContainSingle().Which.Should().Be((1, 1));
+    }
 }

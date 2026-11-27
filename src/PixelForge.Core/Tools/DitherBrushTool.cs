@@ -22,32 +22,58 @@ public class DitherBrushTool : ITool
     {
         ArgumentNullException.ThrowIfNull(ctx);
 
+        if (_isDrawing)
+        {
+            OnCanceled(ctx);
+        }
+
         _visited.Clear();
         _deltas.Clear();
         _isDrawing = true;
         _lastX = x;
         _lastY = y;
 
-        PlotPoint(ctx, x, y);
+        int beforeCount = _deltas.Count;
+        var pattern = ctx.ActiveDitherPattern == DitherPattern.None ? DitherPattern.Bayer4x4 : ctx.ActiveDitherPattern;
+        var state = (Tool: this, Ctx: ctx, Pattern: pattern, Apply: true);
+        ctx.ForEachSymmetricPoint(x, y, ref state, static (ref (DitherBrushTool Tool, ToolContext Ctx, DitherPattern Pattern, bool Apply) s, int px, int py) =>
+        {
+            s.Tool.PlotSingle(s.Ctx, px, py, s.Pattern, s.Apply);
+        });
+
+        if (_deltas.Count > beforeCount)
+        {
+            ctx.ActiveLayer.Invalidate();
+        }
     }
 
     public void OnPointerMove(ToolContext ctx, int x, int y)
     {
         ArgumentNullException.ThrowIfNull(ctx);
 
-        if (!_isDrawing)
+        if (!_isDrawing || (x == _lastX && y == _lastY))
         {
             return;
         }
 
-        if (x == _lastX && y == _lastY)
+        int beforeCount = _deltas.Count;
+        var pattern = ctx.ActiveDitherPattern == DitherPattern.None ? DitherPattern.Bayer4x4 : ctx.ActiveDitherPattern;
+        var state = (Tool: this, Ctx: ctx, Pattern: pattern, Apply: true);
+        ToolDrawHelper.TraceLine(_lastX, _lastY, x, y, includeStart: false, ref state, static (ref (DitherBrushTool Tool, ToolContext Ctx, DitherPattern Pattern, bool Apply) s, int lx, int ly) =>
         {
-            return;
-        }
+            s.Ctx.ForEachSymmetricPoint(lx, ly, ref s, static (ref (DitherBrushTool Tool, ToolContext Ctx, DitherPattern Pattern, bool Apply) inner, int px, int py) =>
+            {
+                inner.Tool.PlotSingle(inner.Ctx, px, py, inner.Pattern, inner.Apply);
+            });
+        });
 
-        DrawLine(ctx, _lastX, _lastY, x, y);
         _lastX = x;
         _lastY = y;
+
+        if (_deltas.Count > beforeCount)
+        {
+            ctx.ActiveLayer.Invalidate();
+        }
     }
 
     public void OnPointerUp(ToolContext ctx, int x, int y)
@@ -61,15 +87,34 @@ public class DitherBrushTool : ITool
 
         if (x != _lastX || y != _lastY)
         {
-            DrawLine(ctx, _lastX, _lastY, x, y);
+            var pattern = ctx.ActiveDitherPattern == DitherPattern.None ? DitherPattern.Bayer4x4 : ctx.ActiveDitherPattern;
+            var state = (Tool: this, Ctx: ctx, Pattern: pattern, Apply: ctx.History == null);
+            ToolDrawHelper.TraceLine(_lastX, _lastY, x, y, includeStart: false, ref state, static (ref (DitherBrushTool Tool, ToolContext Ctx, DitherPattern Pattern, bool Apply) s, int lx, int ly) =>
+            {
+                s.Ctx.ForEachSymmetricPoint(lx, ly, ref s, static (ref (DitherBrushTool Tool, ToolContext Ctx, DitherPattern Pattern, bool Apply) inner, int px, int py) =>
+                {
+                    inner.Tool.PlotSingle(inner.Ctx, px, py, inner.Pattern, inner.Apply);
+                });
+            });
         }
 
-        if (_deltas.Count > 0)
+        ToolDrawHelper.CommitDrawCommand(ctx, _deltas, "Dither Stroke");
+
+        _visited.Clear();
+        _deltas.Clear();
+        _isDrawing = false;
+    }
+
+    public void OnCanceled(ToolContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        if (!_isDrawing)
         {
-            var command = new DrawPixelsCommand(ctx.ActiveLayer, _deltas.ToArray(), ctx.Canvas, ctx.Canvas?.CurrentFrameIndex, "Dither Stroke");
-            ctx.History.ExecuteCommand(command);
+            return;
         }
 
+        ToolDrawHelper.RollbackDeltas(ctx.ActiveLayer, _deltas);
         _visited.Clear();
         _deltas.Clear();
         _isDrawing = false;
@@ -80,72 +125,7 @@ public class DitherBrushTool : ITool
         return Array.Empty<(int X, int Y, PixelColor Color)>();
     }
 
-    private void DrawLine(ToolContext ctx, int x0, int y0, int x1, int y1)
-    {
-        int dx = Math.Abs(x1 - x0);
-        int sx = x0 < x1 ? 1 : -1;
-        int dy = -Math.Abs(y1 - y0);
-        int sy = y0 < y1 ? 1 : -1;
-        int err = dx + dy;
-
-        while (true)
-        {
-            PlotPoint(ctx, x0, y0);
-
-            if (x0 == x1 && y0 == y1)
-            {
-                break;
-            }
-
-            int e2 = 2 * err;
-            if (e2 >= dy)
-            {
-                err += dy;
-                x0 += sx;
-            }
-
-            if (e2 <= dx)
-            {
-                err += dx;
-                y0 += sy;
-            }
-        }
-    }
-
-    private void PlotPoint(ToolContext ctx, int x, int y)
-    {
-        var pattern = ctx.ActiveDitherPattern == DitherPattern.None ? DitherPattern.Bayer4x4 : ctx.ActiveDitherPattern;
-
-        PlotSingle(ctx, x, y, pattern);
-
-        if (!ctx.SymmetryX && !ctx.SymmetryY)
-        {
-            return;
-        }
-
-        int sx = ctx.SymmetryX ? ctx.GetSymmetricX(x) : x;
-        int sy = ctx.SymmetryY ? ctx.GetSymmetricY(y) : y;
-
-        bool validSx = ctx.SymmetryX && sx >= 0 && sx < ctx.Canvas.Width && sx != x;
-        bool validSy = ctx.SymmetryY && sy >= 0 && sy < ctx.Canvas.Height && sy != y;
-
-        if (validSx)
-        {
-            PlotSingle(ctx, sx, y, pattern);
-        }
-
-        if (validSy)
-        {
-            PlotSingle(ctx, x, sy, pattern);
-        }
-
-        if (validSx && validSy)
-        {
-            PlotSingle(ctx, sx, sy, pattern);
-        }
-    }
-
-    private void PlotSingle(ToolContext ctx, int px, int py, DitherPattern pattern)
+    private void PlotSingle(ToolContext ctx, int px, int py, DitherPattern pattern, bool applyToLayer)
     {
         if ((uint)px >= (uint)ctx.Canvas.Width || (uint)py >= (uint)ctx.Canvas.Height)
         {
@@ -170,7 +150,10 @@ public class DitherBrushTool : ITool
             if (oldColor != color)
             {
                 _deltas.Add(new PixelDelta(px, py, oldColor, color));
-                ctx.ActiveLayer.SetPixel(px, py, color);
+                if (applyToLayer)
+                {
+                    ctx.ActiveLayer.SetPixelRaw(px, py, color);
+                }
             }
         }
     }

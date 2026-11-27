@@ -1,3 +1,4 @@
+using System.Buffers;
 using PixelForge.Core.History;
 using PixelForge.Core.Models;
 
@@ -47,127 +48,138 @@ public static class SmartTools
         int clampedThickness = Math.Max(1, thickness);
         bool hasSelection = selection != null && selection.IsActive;
 
-        var isShape = new bool[totalPixels];
-        bool anyShape = false;
+        bool[] isShape = ArrayPool<bool>.Shared.Rent(totalPixels);
+        bool[] isOutline = ArrayPool<bool>.Shared.Rent(totalPixels);
+        Array.Clear(isShape, 0, totalPixels);
+        Array.Clear(isOutline, 0, totalPixels);
 
-        for (int y = 0; y < h; y++)
+        try
         {
-            for (int x = 0; x < w; x++)
+            bool anyShape = false;
+
+            for (int y = 0; y < h; y++)
             {
-                int idx = y * w + x;
-                if (layer.Pixels[idx].A > 0)
+                for (int x = 0; x < w; x++)
                 {
-                    if (!hasSelection || selection!.Contains(x, y))
+                    int idx = y * w + x;
+                    if (layer.Pixels[idx].A > 0)
                     {
-                        isShape[idx] = true;
-                        anyShape = true;
-                    }
-                }
-            }
-        }
-
-        if (!anyShape)
-        {
-            return Array.Empty<PixelDelta>();
-        }
-
-        var isOutline = new bool[totalPixels];
-        var queue = new Queue<(int X, int Y, int Dist)>();
-
-        ReadOnlySpan<int> dxList = is8Way
-            ? [-1, 0, 1, -1, 1, -1, 0, 1]
-            : [0, -1, 1, 0];
-        ReadOnlySpan<int> dyList = is8Way
-            ? [-1, -1, -1, 0, 0, 1, 1, 1]
-            : [-1, 0, 0, 1];
-
-        // Seed 1st layer of outline adjacent to shape
-        for (int y = 0; y < h; y++)
-        {
-            for (int x = 0; x < w; x++)
-            {
-                int idx = y * w + x;
-                if (isShape[idx])
-                {
-                    continue;
-                }
-
-                bool hasShapeNeighbor = false;
-                for (int d = 0; d < dxList.Length; d++)
-                {
-                    int nx = x + dxList[d];
-                    int ny = y + dyList[d];
-                    if ((uint)nx < (uint)w && (uint)ny < (uint)h)
-                    {
-                        if (isShape[ny * w + nx])
+                        if (!hasSelection || selection!.Contains(x, y))
                         {
-                            hasShapeNeighbor = true;
-                            break;
+                            isShape[idx] = true;
+                            anyShape = true;
                         }
                     }
                 }
+            }
 
-                if (hasShapeNeighbor)
+            if (!anyShape)
+            {
+                return Array.Empty<PixelDelta>();
+            }
+
+            var queue = new Queue<(int X, int Y, int Dist)>();
+
+            ReadOnlySpan<int> dxList = is8Way
+                ? [-1, 0, 1, -1, 1, -1, 0, 1]
+                : [0, -1, 1, 0];
+            ReadOnlySpan<int> dyList = is8Way
+                ? [-1, -1, -1, 0, 0, 1, 1, 1]
+                : [-1, 0, 0, 1];
+
+            // Seed 1st layer of outline adjacent to shape, preserving existing opaque pixels outside selection
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
                 {
-                    isOutline[idx] = true;
-                    if (clampedThickness > 1)
+                    int idx = y * w + x;
+                    if (isShape[idx] || layer.Pixels[idx].A > 0)
                     {
-                        queue.Enqueue((x, y, 1));
+                        continue;
+                    }
+
+                    bool hasShapeNeighbor = false;
+                    for (int d = 0; d < dxList.Length; d++)
+                    {
+                        int nx = x + dxList[d];
+                        int ny = y + dyList[d];
+                        if ((uint)nx < (uint)w && (uint)ny < (uint)h)
+                        {
+                            if (isShape[ny * w + nx])
+                            {
+                                hasShapeNeighbor = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (hasShapeNeighbor)
+                    {
+                        isOutline[idx] = true;
+                        if (clampedThickness > 1)
+                        {
+                            queue.Enqueue((x, y, 1));
+                        }
                     }
                 }
             }
-        }
 
-        // Expand for thickness > 1
-        while (queue.Count > 0)
-        {
-            var (cx, cy, dist) = queue.Dequeue();
-            if (dist >= clampedThickness)
+            // Expand for thickness > 1
+            while (queue.Count > 0)
             {
-                continue;
-            }
-
-            for (int d = 0; d < dxList.Length; d++)
-            {
-                int nx = cx + dxList[d];
-                int ny = cy + dyList[d];
-                if ((uint)nx < (uint)w && (uint)ny < (uint)h)
-                {
-                    int nIdx = ny * w + nx;
-                    if (!isShape[nIdx] && !isOutline[nIdx])
-                    {
-                        isOutline[nIdx] = true;
-                        queue.Enqueue((nx, ny, dist + 1));
-                    }
-                }
-            }
-        }
-
-        var deltas = new List<PixelDelta>();
-        for (int y = 0; y < h; y++)
-        {
-            for (int x = 0; x < w; x++)
-            {
-                int idx = y * w + x;
-                if (!isOutline[idx])
+                var (cx, cy, dist) = queue.Dequeue();
+                if (dist >= clampedThickness)
                 {
                     continue;
                 }
 
-                var oldColor = layer.Pixels[idx];
-                if (layer.IsAlphaLocked && oldColor.A == 0)
+                for (int d = 0; d < dxList.Length; d++)
                 {
-                    continue;
-                }
-
-                if (oldColor != outlineColor)
-                {
-                    deltas.Add(new PixelDelta(x, y, oldColor, outlineColor));
+                    int nx = cx + dxList[d];
+                    int ny = cy + dyList[d];
+                    if ((uint)nx < (uint)w && (uint)ny < (uint)h)
+                    {
+                        int nIdx = ny * w + nx;
+                        if (!isShape[nIdx] && !isOutline[nIdx] && layer.Pixels[nIdx].A == 0)
+                        {
+                            isOutline[nIdx] = true;
+                            queue.Enqueue((nx, ny, dist + 1));
+                        }
+                    }
                 }
             }
-        }
 
-        return deltas;
+            var deltas = new List<PixelDelta>();
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    int idx = y * w + x;
+                    if (!isOutline[idx])
+                    {
+                        continue;
+                    }
+
+                    var oldColor = layer.Pixels[idx];
+                    if (layer.IsAlphaLocked && oldColor.A == 0)
+                    {
+                        continue;
+                    }
+
+                    if (oldColor != outlineColor)
+                    {
+                        deltas.Add(new PixelDelta(x, y, oldColor, outlineColor));
+                    }
+                }
+            }
+
+            return deltas;
+        }
+        finally
+        {
+            ArrayPool<bool>.Shared.Return(isShape);
+            ArrayPool<bool>.Shared.Return(isOutline);
+        }
     }
 
     /// <summary>
@@ -211,7 +223,7 @@ public static class SmartTools
         int totalPixels = w * h;
         bool hasSelection = selection != null && selection.IsActive;
 
-        float clampedOpacity = opacity > 1.0f ? Math.Clamp(opacity / 100f, 0f, 1f) : Math.Clamp(opacity, 0f, 1f);
+        float clampedOpacity = Math.Clamp(opacity, 0f, 1f);
         byte shadowAlpha = (byte)Math.Clamp((int)Math.Round(shadowColor.A * clampedOpacity), 0, 255);
         if (shadowAlpha == 0)
         {
@@ -220,81 +232,91 @@ public static class SmartTools
 
         var baseShadowColor = new PixelColor(shadowColor.R, shadowColor.G, shadowColor.B, shadowAlpha);
 
-        var isShape = new bool[totalPixels];
-        bool anyShape = false;
+        bool[] isShape = ArrayPool<bool>.Shared.Rent(totalPixels);
+        bool[] isShadowTarget = ArrayPool<bool>.Shared.Rent(totalPixels);
+        Array.Clear(isShape, 0, totalPixels);
+        Array.Clear(isShadowTarget, 0, totalPixels);
 
-        for (int y = 0; y < h; y++)
+        try
         {
-            for (int x = 0; x < w; x++)
+            bool anyShape = false;
+
+            for (int y = 0; y < h; y++)
             {
-                int idx = y * w + x;
-                if (layer.Pixels[idx].A > 0)
+                for (int x = 0; x < w; x++)
                 {
-                    if (!hasSelection || selection!.Contains(x, y))
+                    int idx = y * w + x;
+                    if (layer.Pixels[idx].A > 0)
                     {
-                        isShape[idx] = true;
-                        anyShape = true;
+                        if (!hasSelection || selection!.Contains(x, y))
+                        {
+                            isShape[idx] = true;
+                            anyShape = true;
+                        }
                     }
                 }
             }
-        }
 
-        if (!anyShape)
-        {
-            return Array.Empty<PixelDelta>();
-        }
-
-        var isShadowTarget = new bool[totalPixels];
-
-        for (int y = 0; y < h; y++)
-        {
-            for (int x = 0; x < w; x++)
+            if (!anyShape)
             {
-                int idx = y * w + x;
-                if (!isShape[idx])
-                {
-                    continue;
-                }
+                return Array.Empty<PixelDelta>();
+            }
 
-                int tx = x + dx;
-                int ty = y + dy;
-                if ((uint)tx < (uint)w && (uint)ty < (uint)h)
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
                 {
-                    int targetIdx = ty * w + tx;
-                    if (!isShape[targetIdx])
+                    int idx = y * w + x;
+                    if (!isShape[idx])
                     {
-                        isShadowTarget[targetIdx] = true;
+                        continue;
+                    }
+
+                    int tx = x + dx;
+                    int ty = y + dy;
+                    if ((uint)tx < (uint)w && (uint)ty < (uint)h)
+                    {
+                        int targetIdx = ty * w + tx;
+                        if (!isShape[targetIdx])
+                        {
+                            isShadowTarget[targetIdx] = true;
+                        }
                     }
                 }
             }
-        }
 
-        var deltas = new List<PixelDelta>();
-        for (int y = 0; y < h; y++)
-        {
-            for (int x = 0; x < w; x++)
+            var deltas = new List<PixelDelta>();
+            for (int y = 0; y < h; y++)
             {
-                int idx = y * w + x;
-                if (!isShadowTarget[idx])
+                for (int x = 0; x < w; x++)
                 {
-                    continue;
-                }
+                    int idx = y * w + x;
+                    if (!isShadowTarget[idx])
+                    {
+                        continue;
+                    }
 
-                var curColor = layer.Pixels[idx];
-                if (layer.IsAlphaLocked && curColor.A == 0)
-                {
-                    continue;
-                }
+                    var curColor = layer.Pixels[idx];
+                    if (layer.IsAlphaLocked && curColor.A == 0)
+                    {
+                        continue;
+                    }
 
-                var newColor = BlendColors(curColor, baseShadowColor);
-                if (curColor != newColor)
-                {
-                    deltas.Add(new PixelDelta(x, y, curColor, newColor));
+                    var newColor = BlendColors(curColor, baseShadowColor);
+                    if (curColor != newColor)
+                    {
+                        deltas.Add(new PixelDelta(x, y, curColor, newColor));
+                    }
                 }
             }
-        }
 
-        return deltas;
+            return deltas;
+        }
+        finally
+        {
+            ArrayPool<bool>.Shared.Return(isShape);
+            ArrayPool<bool>.Shared.Return(isShadowTarget);
+        }
     }
 
     /// <summary>
@@ -393,10 +415,7 @@ public static class SmartTools
         for (int i = 0; i < deltas.Count; i++)
         {
             var d = deltas[i];
-            if ((uint)d.X < (uint)layer.Width && (uint)d.Y < (uint)layer.Height)
-            {
-                layer.Pixels[d.Y * layer.Width + d.X] = d.NewColor;
-            }
+            layer.SetPixel(d.X, d.Y, d.NewColor);
         }
         layer.Invalidate();
     }
@@ -417,10 +436,7 @@ public static class SmartTools
         for (int i = 0; i < deltas.Count; i++)
         {
             var d = deltas[i];
-            if ((uint)d.X < (uint)layer.Width && (uint)d.Y < (uint)layer.Height)
-            {
-                layer.Pixels[d.Y * layer.Width + d.X] = d.OldColor;
-            }
+            layer.SetPixelRaw(d.X, d.Y, d.OldColor);
         }
         layer.Invalidate();
     }

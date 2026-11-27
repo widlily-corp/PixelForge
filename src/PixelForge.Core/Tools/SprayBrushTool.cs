@@ -11,15 +11,18 @@ public class SprayBrushTool : ITool
 {
     private readonly HashSet<int> _visited = new();
     private readonly List<PixelDelta> _deltas = new();
+    private readonly List<(int X, int Y, PixelColor Color)> _previewPixels = new();
+    private readonly HashSet<int> _previewVisited = new();
     private readonly Random _random;
 
-    private int _radius = 4;
-    private bool _radiusExplicitlySet;
-    private float _density = 0.25f;
-    private bool _densityExplicitlySet;
+    private int? _radius;
+    private int? _lastCtxRadius;
+    private float? _density;
+    private float? _lastCtxDensity;
     private bool _isDrawing;
     private int _lastX;
     private int _lastY;
+    private int _stepDist;
 
     /// <summary>
     /// Gets the display name of the tool.
@@ -46,12 +49,8 @@ public class SprayBrushTool : ITool
     /// </summary>
     public int Radius
     {
-        get => _radius;
-        set
-        {
-            _radius = Math.Clamp(value, 1, 16);
-            _radiusExplicitlySet = true;
-        }
+        get => _radius ?? _lastCtxRadius ?? 4;
+        set => _radius = Math.Clamp(value, 1, 16);
     }
 
     /// <summary>
@@ -59,12 +58,8 @@ public class SprayBrushTool : ITool
     /// </summary>
     public float Density
     {
-        get => _density;
-        set
-        {
-            _density = Math.Clamp(value, 0f, 1f);
-            _densityExplicitlySet = true;
-        }
+        get => _density ?? _lastCtxDensity ?? 0.25f;
+        set => _density = Math.Clamp(value, 0f, 1f);
     }
 
     /// <summary>
@@ -92,14 +87,25 @@ public class SprayBrushTool : ITool
     {
         ArgumentNullException.ThrowIfNull(ctx);
 
+        if (_isDrawing)
+        {
+            OnCanceled(ctx);
+        }
+
         IsPrimary = isPrimary;
         _visited.Clear();
         _deltas.Clear();
         _isDrawing = true;
         _lastX = x;
         _lastY = y;
+        _stepDist = 0;
 
-        SprayAt(ctx, x, y);
+        int beforeCount = _deltas.Count;
+        SprayAt(ctx, x, y, applyToLayer: true);
+        if (_deltas.Count > beforeCount)
+        {
+            ctx.ActiveLayer.Invalidate();
+        }
     }
 
     /// <inheritdoc/>
@@ -113,57 +119,31 @@ public class SprayBrushTool : ITool
     {
         ArgumentNullException.ThrowIfNull(ctx);
 
-        if (!_isDrawing)
+        if (!_isDrawing || (x == _lastX && y == _lastY))
         {
             return;
         }
 
-        if (x == _lastX && y == _lastY)
-        {
-            return;
-        }
-
-        int dx = Math.Abs(x - _lastX);
-        int sx = _lastX < x ? 1 : -1;
-        int dy = -Math.Abs(y - _lastY);
-        int sy = _lastY < y ? 1 : -1;
-        int err = dx + dy;
-        int curX = _lastX;
-        int curY = _lastY;
-        int stepDist = 0;
+        int beforeCount = _deltas.Count;
         int interval = Math.Max(1, GetRadius(ctx) / 2);
-
-        while (true)
+        var state = new SprayStrokeState(this, ctx, interval, applyToLayer: true);
+        ToolDrawHelper.TraceLine(_lastX, _lastY, x, y, includeStart: false, ref state, static (ref SprayStrokeState s, int px, int py) =>
         {
-            if (curX == x && curY == y)
+            s.Tool._stepDist++;
+            if (s.Tool._stepDist >= s.Interval)
             {
-                SprayAt(ctx, curX, curY);
-                break;
+                s.Tool.SprayAt(s.Ctx, px, py, s.ApplyToLayer);
+                s.Tool._stepDist = 0;
             }
-
-            int e2 = 2 * err;
-            if (e2 >= dy)
-            {
-                err += dy;
-                curX += sx;
-            }
-
-            if (e2 <= dx)
-            {
-                err += dx;
-                curY += sy;
-            }
-
-            stepDist++;
-            if (stepDist >= interval)
-            {
-                SprayAt(ctx, curX, curY);
-                stepDist = 0;
-            }
-        }
+        });
 
         _lastX = x;
         _lastY = y;
+
+        if (_deltas.Count > beforeCount)
+        {
+            ctx.ActiveLayer.Invalidate();
+        }
     }
 
     /// <inheritdoc/>
@@ -178,37 +158,129 @@ public class SprayBrushTool : ITool
 
         if (x != _lastX || y != _lastY)
         {
-            SprayAt(ctx, x, y);
+            int interval = Math.Max(1, GetRadius(ctx) / 2);
+            var state = new SprayStrokeState(this, ctx, interval, applyToLayer: false);
+            ToolDrawHelper.TraceLine(_lastX, _lastY, x, y, includeStart: false, ref state, static (ref SprayStrokeState s, int px, int py) =>
+            {
+                s.Tool._stepDist++;
+                if (s.Tool._stepDist >= s.Interval)
+                {
+                    s.Tool.SprayAt(s.Ctx, px, py, s.ApplyToLayer);
+                    s.Tool._stepDist = 0;
+                }
+            });
+
+            if (_stepDist > 0)
+            {
+                SprayAt(ctx, x, y, applyToLayer: false);
+                _stepDist = 0;
+            }
         }
 
-        if (_deltas.Count > 0)
-        {
-            var command = new DrawPixelsCommand(ctx.ActiveLayer, _deltas.ToArray(), ctx.Canvas, ctx.Canvas?.CurrentFrameIndex, "Spray Brush Stroke");
-            ctx.History.ExecuteCommand(command);
-        }
+        ToolDrawHelper.CommitDrawCommand(ctx, _deltas, "Spray Brush Stroke");
 
         _visited.Clear();
         _deltas.Clear();
+        _previewPixels.Clear();
+        _previewVisited.Clear();
+        _stepDist = 0;
+        _isDrawing = false;
+    }
+
+    /// <inheritdoc/>
+    public void OnCanceled(ToolContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        if (!_isDrawing)
+        {
+            return;
+        }
+
+        ToolDrawHelper.RollbackDeltas(ctx.ActiveLayer, _deltas);
+        _visited.Clear();
+        _deltas.Clear();
+        _previewPixels.Clear();
+        _previewVisited.Clear();
+        _stepDist = 0;
         _isDrawing = false;
     }
 
     /// <inheritdoc/>
     public IReadOnlyList<(int X, int Y, PixelColor Color)> GetPreviewPixels(ToolContext ctx)
     {
-        return Array.Empty<(int X, int Y, PixelColor Color)>();
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        if (!_isDrawing)
+        {
+            return Array.Empty<(int X, int Y, PixelColor Color)>();
+        }
+
+        _previewPixels.Clear();
+        _previewVisited.Clear();
+
+        int radius = GetRadius(ctx);
+        int r2 = radius * radius;
+        var drawColor = IsPrimary ? ctx.PrimaryColor : ctx.SecondaryColor;
+        var state = (Tool: this, Ctx: ctx, Color: drawColor);
+
+        for (int dy = -radius; dy <= radius; dy++)
+        {
+            for (int dx = -radius; dx <= radius; dx++)
+            {
+                if (dx * dx + dy * dy > r2)
+                {
+                    continue;
+                }
+
+                int absDx = Math.Abs(dx);
+                int absDy = Math.Abs(dy);
+                bool isBoundary = (absDx + 1) * (absDx + 1) + absDy * absDy > r2 ||
+                                  absDx * absDx + (absDy + 1) * (absDy + 1) > r2;
+                if (!isBoundary)
+                {
+                    continue;
+                }
+
+                ctx.ForEachSymmetricPoint(_lastX + dx, _lastY + dy, ref state, static (ref (SprayBrushTool Tool, ToolContext Ctx, PixelColor Color) s, int px, int py) =>
+                {
+                    int idx = py * s.Ctx.Canvas.Width + px;
+                    if (s.Tool._previewVisited.Add(idx))
+                    {
+                        s.Tool._previewPixels.Add((px, py, s.Color));
+                    }
+                });
+            }
+        }
+
+        return _previewPixels;
     }
 
     private int GetRadius(ToolContext ctx)
     {
-        return _radiusExplicitlySet ? _radius : Math.Clamp(ctx.SprayRadius, 1, 16);
+        int clampedCtx = Math.Clamp(ctx.SprayRadius, 1, 16);
+        if (_lastCtxRadius.HasValue && clampedCtx != _lastCtxRadius.Value)
+        {
+            _radius = null;
+        }
+
+        _lastCtxRadius = clampedCtx;
+        return _radius ?? clampedCtx;
     }
 
     private float GetDensity(ToolContext ctx)
     {
-        return _densityExplicitlySet ? _density : Math.Clamp(ctx.SprayDensity, 0f, 1f);
+        float clampedCtx = Math.Clamp(ctx.SprayDensity, 0f, 1f);
+        if (_lastCtxDensity.HasValue && MathF.Abs(clampedCtx - _lastCtxDensity.Value) > 0.0001f)
+        {
+            _density = null;
+        }
+
+        _lastCtxDensity = clampedCtx;
+        return _density ?? clampedCtx;
     }
 
-    private void SprayAt(ToolContext ctx, int cx, int cy)
+    private void SprayAt(ToolContext ctx, int cx, int cy, bool applyToLayer)
     {
         int radius = GetRadius(ctx);
         float density = GetDensity(ctx);
@@ -221,6 +293,7 @@ public class SprayBrushTool : ITool
         int r2 = radius * radius;
         int w = ctx.Canvas.Width;
         int h = ctx.Canvas.Height;
+        var state = (Tool: this, Ctx: ctx, Color: drawColor, Apply: applyToLayer);
 
         for (int dy = -radius; dy <= radius; dy++)
         {
@@ -245,69 +318,20 @@ public class SprayBrushTool : ITool
 
                 if (density >= 1.0f || _random.NextSingle() < density)
                 {
-                    PlotSymmetric(ctx, px, py, drawColor);
+                    ctx.ForEachSymmetricPoint(px, py, ref state, static (ref (SprayBrushTool Tool, ToolContext Ctx, PixelColor Color, bool Apply) s, int sx, int sy) =>
+                    {
+                        ToolDrawHelper.TryPlotSingle(s.Ctx, sx, sy, s.Tool._visited, s.Tool._deltas, s.Color, s.Apply);
+                    });
                 }
             }
         }
     }
 
-    private void PlotSymmetric(ToolContext ctx, int x, int y, PixelColor color)
+    private struct SprayStrokeState(SprayBrushTool tool, ToolContext ctx, int interval, bool applyToLayer)
     {
-        PlotSingle(ctx, x, y, color);
-
-        if (!ctx.SymmetryX && !ctx.SymmetryY)
-        {
-            return;
-        }
-
-        int sx = ctx.SymmetryX ? ctx.GetSymmetricX(x) : x;
-        int sy = ctx.SymmetryY ? ctx.GetSymmetricY(y) : y;
-
-        bool validSx = ctx.SymmetryX && sx >= 0 && sx < ctx.Canvas.Width && sx != x;
-        bool validSy = ctx.SymmetryY && sy >= 0 && sy < ctx.Canvas.Height && sy != y;
-
-        if (validSx)
-        {
-            PlotSingle(ctx, sx, y, color);
-        }
-
-        if (validSy)
-        {
-            PlotSingle(ctx, x, sy, color);
-        }
-
-        if (validSx && validSy)
-        {
-            PlotSingle(ctx, sx, sy, color);
-        }
-    }
-
-    private void PlotSingle(ToolContext ctx, int px, int py, PixelColor color)
-    {
-        if ((uint)px >= (uint)ctx.Canvas.Width || (uint)py >= (uint)ctx.Canvas.Height)
-        {
-            return;
-        }
-
-        if (ctx.Selection.IsActive && !ctx.Selection.Contains(px, py))
-        {
-            return;
-        }
-
-        int index = py * ctx.Canvas.Width + px;
-        if (_visited.Add(index))
-        {
-            var oldColor = ctx.ActiveLayer.GetPixel(px, py);
-            if (ctx.ActiveLayer.IsAlphaLocked && oldColor.A == 0)
-            {
-                return;
-            }
-
-            if (oldColor != color)
-            {
-                _deltas.Add(new PixelDelta(px, py, oldColor, color));
-                ctx.ActiveLayer.SetPixel(px, py, color);
-            }
-        }
+        public SprayBrushTool Tool = tool;
+        public ToolContext Ctx = ctx;
+        public int Interval = interval;
+        public bool ApplyToLayer = applyToLayer;
     }
 }

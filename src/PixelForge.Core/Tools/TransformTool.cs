@@ -10,9 +10,15 @@ namespace PixelForge.Core.Tools;
 /// </summary>
 public class TransformTool : ITool
 {
+    private readonly List<PixelDelta> _deltas = new();
+    private readonly Dictionary<int, int> _deltaIndexByKey = new();
+
     private TransformSession? _activeSession;
     private TransformHandle _activeHandle = TransformHandle.None;
     private TransformHandle _hoveredHandle = TransformHandle.None;
+    private bool _startedFromFloating;
+    private SelectionTool.SelectionSnapshot _floatingSelectionBefore;
+    private bool[]? _liftedMask;
 
     private float _dragStartX;
     private float _dragStartY;
@@ -24,7 +30,7 @@ public class TransformTool : ITool
     private float _initAngleRad = 0.0f;
 
     public string Name => "Transform";
-    public string Shortcut => "T";
+    public string Shortcut => "Ctrl+T";
     public string IconKey => "IconTransform";
 
     public TransformSession? ActiveSession => _activeSession;
@@ -42,38 +48,101 @@ public class TransformTool : ITool
         ArgumentNullException.ThrowIfNull(ctx);
         if (ctx.ActiveLayer == null) return;
 
+        if (_activeSession != null)
+        {
+            Commit(ctx);
+        }
+
         SKRectI bounds;
         PixelColor[] pixels;
+        int layerW = ctx.ActiveLayer.Width;
+        int layerH = ctx.ActiveLayer.Height;
 
         if (ctx.Selection != null && ctx.Selection.IsActive && ctx.Selection.Bounds.Width > 0 && ctx.Selection.Bounds.Height > 0)
         {
-            bounds = ctx.Selection.Bounds;
-            int w = bounds.Width;
-            int h = bounds.Height;
-            pixels = new PixelColor[w * h];
+            if (ctx.Selection.IsFloating)
+            {
+                _startedFromFloating = true;
+                _floatingSelectionBefore = SelectionTool.SelectionSnapshot.Capture(ctx.Selection);
+                _liftedMask = null;
 
-            for (int y = 0; y < h; y++)
+                int w = ctx.Selection.Bounds.Width;
+                int h = ctx.Selection.Bounds.Height;
+                bounds = new SKRectI(
+                    ctx.Selection.Bounds.Left + ctx.Selection.OffsetX,
+                    ctx.Selection.Bounds.Top + ctx.Selection.OffsetY,
+                    ctx.Selection.Bounds.Right + ctx.Selection.OffsetX,
+                    ctx.Selection.Bounds.Bottom + ctx.Selection.OffsetY);
+
+                pixels = new PixelColor[w * h];
+                if (ctx.Selection.Pixels.Length == pixels.Length)
+                {
+                    bool hasMask = ctx.Selection.Mask != null && ctx.Selection.Mask.Length == pixels.Length;
+                    if (hasMask)
+                    {
+                        for (int i = 0; i < pixels.Length; i++)
+                        {
+                            if (ctx.Selection.Mask![i])
+                            {
+                                pixels[i] = ctx.Selection.Pixels[i];
+                            }
+                        }
+                    }
+                    else
+                    {
+                        Array.Copy(ctx.Selection.Pixels, pixels, pixels.Length);
+                    }
+                }
+
+                _activeSession = new TransformSession(bounds, pixels);
+                return;
+            }
+
+            _startedFromFloating = false;
+            bounds = ctx.Selection.Bounds;
+            int selW = bounds.Width;
+            int selH = bounds.Height;
+            int total = selW * selH;
+            bool hasSelMask = ctx.Selection.Mask != null && ctx.Selection.Mask.Length == total;
+            _liftedMask = hasSelMask ? (bool[])ctx.Selection.Mask!.Clone() : null;
+            pixels = new PixelColor[total];
+
+            for (int y = 0; y < selH; y++)
             {
                 int srcY = bounds.Top + y;
-                for (int x = 0; x < w; x++)
+                if ((uint)srcY >= (uint)layerH) continue;
+
+                int rowOffset = y * selW;
+                for (int x = 0; x < selW; x++)
                 {
+                    int idx = rowOffset + x;
+                    if (hasSelMask && !_liftedMask![idx])
+                    {
+                        continue;
+                    }
+
                     int srcX = bounds.Left + x;
-                    pixels[y * w + x] = ctx.ActiveLayer.GetPixel(srcX, srcY);
-                    ctx.ActiveLayer.SetPixel(srcX, srcY, PixelColor.Transparent);
+                    if ((uint)srcX >= (uint)layerW) continue;
+
+                    pixels[idx] = ctx.ActiveLayer.GetPixel(srcX, srcY);
+                    ctx.ActiveLayer.SetPixelRaw(srcX, srcY, PixelColor.Transparent);
                 }
             }
         }
         else
         {
+            _startedFromFloating = false;
+            _liftedMask = null;
+
             // Find content bounds on the active layer
-            int minX = ctx.ActiveLayer.Width;
-            int minY = ctx.ActiveLayer.Height;
+            int minX = layerW;
+            int minY = layerH;
             int maxX = -1;
             int maxY = -1;
 
-            for (int y = 0; y < ctx.ActiveLayer.Height; y++)
+            for (int y = 0; y < layerH; y++)
             {
-                for (int x = 0; x < ctx.ActiveLayer.Width; x++)
+                for (int x = 0; x < layerW; x++)
                 {
                     if (ctx.ActiveLayer.GetPixel(x, y).A > 0)
                     {
@@ -87,7 +156,7 @@ public class TransformTool : ITool
 
             if (maxX < minX || maxY < minY)
             {
-                bounds = new SKRectI(0, 0, Math.Min(16, ctx.ActiveLayer.Width), Math.Min(16, ctx.ActiveLayer.Height));
+                bounds = new SKRectI(0, 0, Math.Min(16, layerW), Math.Min(16, layerH));
             }
             else
             {
@@ -105,7 +174,7 @@ public class TransformTool : ITool
                 {
                     int srcX = bounds.Left + x;
                     pixels[y * w + x] = ctx.ActiveLayer.GetPixel(srcX, srcY);
-                    ctx.ActiveLayer.SetPixel(srcX, srcY, PixelColor.Transparent);
+                    ctx.ActiveLayer.SetPixelRaw(srcX, srcY, PixelColor.Transparent);
                 }
             }
         }
@@ -186,16 +255,21 @@ public class TransformTool : ITool
     {
         ArgumentNullException.ThrowIfNull(ctx);
 
+        bool createdSession = false;
         if (_activeSession == null)
         {
             InitializeSession(ctx);
+            createdSession = true;
         }
 
         _activeHandle = HitTest(x, y);
 
         if (_activeHandle == TransformHandle.None)
         {
-            Commit(ctx);
+            if (!createdSession)
+            {
+                Commit(ctx);
+            }
             return;
         }
 
@@ -273,42 +347,50 @@ public class TransformTool : ITool
         float origW = Math.Max(1.0f, _activeSession.OriginalBounds.Width);
         float origH = Math.Max(1.0f, _activeSession.OriginalBounds.Height);
 
+        // Project world delta into local unrotated coordinate space
+        float rad = -_activeSession.RotationDegrees * (MathF.PI / 180.0f);
+        float cos = MathF.Cos(rad);
+        float sin = MathF.Sin(rad);
+        float localDx = dx * cos - dy * sin;
+        float localDy = dx * sin + dy * cos;
+
+        // Scaling occurs symmetrically around center Pivot, so moving an edge by delta changes full extent by 2 * delta
         float factorX = 1.0f;
         float factorY = 1.0f;
 
         switch (handle)
         {
             case TransformHandle.BottomRight:
-                factorX = (_initScaleX * origW + dx) / origW;
-                factorY = (_initScaleY * origH + dy) / origH;
+                factorX = (_initScaleX * origW + 2.0f * localDx) / origW;
+                factorY = (_initScaleY * origH + 2.0f * localDy) / origH;
                 break;
             case TransformHandle.Right:
-                factorX = (_initScaleX * origW + dx) / origW;
+                factorX = (_initScaleX * origW + 2.0f * localDx) / origW;
                 factorY = _initScaleY;
                 break;
             case TransformHandle.Bottom:
                 factorX = _initScaleX;
-                factorY = (_initScaleY * origH + dy) / origH;
+                factorY = (_initScaleY * origH + 2.0f * localDy) / origH;
                 break;
             case TransformHandle.TopLeft:
-                factorX = (_initScaleX * origW - dx) / origW;
-                factorY = (_initScaleY * origH - dy) / origH;
+                factorX = (_initScaleX * origW - 2.0f * localDx) / origW;
+                factorY = (_initScaleY * origH - 2.0f * localDy) / origH;
                 break;
             case TransformHandle.Top:
                 factorX = _initScaleX;
-                factorY = (_initScaleY * origH - dy) / origH;
+                factorY = (_initScaleY * origH - 2.0f * localDy) / origH;
                 break;
             case TransformHandle.Left:
-                factorX = (_initScaleX * origW - dx) / origW;
+                factorX = (_initScaleX * origW - 2.0f * localDx) / origW;
                 factorY = _initScaleY;
                 break;
             case TransformHandle.TopRight:
-                factorX = (_initScaleX * origW + dx) / origW;
-                factorY = (_initScaleY * origH - dy) / origH;
+                factorX = (_initScaleX * origW + 2.0f * localDx) / origW;
+                factorY = (_initScaleY * origH - 2.0f * localDy) / origH;
                 break;
             case TransformHandle.BottomLeft:
-                factorX = (_initScaleX * origW - dx) / origW;
-                factorY = (_initScaleY * origH + dy) / origH;
+                factorX = (_initScaleX * origW - 2.0f * localDx) / origW;
+                factorY = (_initScaleY * origH + 2.0f * localDy) / origH;
                 break;
         }
 
@@ -328,78 +410,122 @@ public class TransformTool : ITool
         _activeHandle = TransformHandle.None;
     }
 
+    public void OnCanceled(ToolContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        Cancel(ctx);
+    }
+
     public void Commit(ToolContext ctx)
     {
         ArgumentNullException.ThrowIfNull(ctx);
         if (_activeSession == null || ctx.ActiveLayer == null) return;
 
         var result = PixelTransform.Transform(_activeSession);
+        int layerW = ctx.ActiveLayer.Width;
+        int layerH = ctx.ActiveLayer.Height;
 
-        // Calculate sparse pixel deltas by comparing original pixels with transformed result
-        var deltas = new List<PixelDelta>();
+        _deltas.Clear();
+        _deltaIndexByKey.Clear();
 
-        // 1. Clear original bounds deltas
-        int origW = _activeSession.OriginalBounds.Width;
-        int origH = _activeSession.OriginalBounds.Height;
-        for (int y = 0; y < origH; y++)
+        // 1. Clear original bounds deltas (only when lifted from ActiveLayer)
+        if (!_startedFromFloating)
         {
-            int srcY = _activeSession.OriginalBounds.Top + y;
-            for (int x = 0; x < origW; x++)
+            int origW = _activeSession.OriginalBounds.Width;
+            int origH = _activeSession.OriginalBounds.Height;
+            for (int y = 0; y < origH; y++)
             {
-                int srcX = _activeSession.OriginalBounds.Left + x;
-                var oldC = _activeSession.OriginalPixels[y * origW + x];
-                if (oldC.A > 0)
+                int srcY = _activeSession.OriginalBounds.Top + y;
+                if ((uint)srcY >= (uint)layerH) continue;
+
+                int rowOffset = y * origW;
+                for (int x = 0; x < origW; x++)
                 {
-                    deltas.Add(new PixelDelta(srcX, srcY, oldC, PixelColor.Transparent));
+                    int srcX = _activeSession.OriginalBounds.Left + x;
+                    if ((uint)srcX >= (uint)layerW) continue;
+
+                    var oldC = _activeSession.OriginalPixels[rowOffset + x];
+                    if (oldC.A > 0)
+                    {
+                        int key = srcY * layerW + srcX;
+                        _deltaIndexByKey[key] = _deltas.Count;
+                        _deltas.Add(new PixelDelta(srcX, srcY, oldC, PixelColor.Transparent));
+                    }
                 }
             }
         }
 
-        // 2. Stamp new pixels and record deltas
+        // 2. Record new transformed pixels (bounds-checked, O(1) lookup, no double-writing)
         for (int dy = 0; dy < result.Height; dy++)
         {
             int dstY = result.Bounds.Top + dy;
+            if ((uint)dstY >= (uint)layerH) continue;
+
+            int rowOffset = dy * result.Width;
             for (int dx = 0; dx < result.Width; dx++)
             {
                 int dstX = result.Bounds.Left + dx;
-                var newC = result.Pixels[dy * result.Width + dx];
-                if (newC.A > 0)
+                if ((uint)dstX >= (uint)layerW) continue;
+
+                var newC = result.Pixels[rowOffset + dx];
+                if (newC.A == 0) continue;
+
+                int key = dstY * layerW + dstX;
+                if (_deltaIndexByKey.TryGetValue(key, out int existingIdx))
+                {
+                    _deltas[existingIdx] = new PixelDelta(dstX, dstY, _deltas[existingIdx].OldColor, newC);
+                }
+                else
                 {
                     var existingC = ctx.ActiveLayer.GetPixel(dstX, dstY);
-                    ctx.ActiveLayer.SetPixel(dstX, dstY, newC);
-
-                    // If already cleared in step 1, update new color; otherwise add delta
-                    int existingIdx = deltas.FindIndex(d => d.X == dstX && d.Y == dstY);
-                    if (existingIdx >= 0)
+                    if (ctx.ActiveLayer.IsAlphaLocked && existingC.A == 0)
                     {
-                        deltas[existingIdx] = new PixelDelta(dstX, dstY, deltas[existingIdx].OldColor, newC);
+                        continue;
                     }
-                    else
+
+                    if (existingC != newC)
                     {
-                        deltas.Add(new PixelDelta(dstX, dstY, existingC, newC));
+                        _deltaIndexByKey[key] = _deltas.Count;
+                        _deltas.Add(new PixelDelta(dstX, dstY, existingC, newC));
                     }
                 }
             }
         }
 
+        var deltaArray = _deltas.Count > 0 ? _deltas.ToArray() : Array.Empty<PixelDelta>();
         var cmd = new ApplyTransformCommand(
             ctx.ActiveLayer,
-            deltas,
+            deltaArray,
             _activeSession.OriginalBounds,
             result.Bounds,
             ctx.Selection,
             ctx.Canvas);
 
-        ctx.History?.ExecuteCommand(cmd);
-        ctx.ActiveLayer.Invalidate();
+        var origBounds = _activeSession.OriginalBounds;
+        bool wasFloating = _startedFromFloating;
 
-        if (ctx.Selection != null && ctx.Selection.IsActive)
+        if (ctx.History != null)
+        {
+            ctx.History.ExecuteCommand(cmd);
+        }
+        else
+        {
+            cmd.Execute();
+        }
+
+        if (ctx.Selection != null && ctx.Selection.IsActive &&
+            (wasFloating || ctx.Selection.Bounds == origBounds || ctx.Selection.Bounds == result.Bounds))
         {
             ctx.Selection.Select(result.Bounds);
         }
 
+        _deltas.Clear();
+        _deltaIndexByKey.Clear();
         _activeSession = null;
         _activeHandle = TransformHandle.None;
+        _hoveredHandle = TransformHandle.None;
+        _startedFromFloating = false;
+        _liftedMask = null;
     }
 
     public void Cancel(ToolContext ctx)
@@ -407,22 +533,50 @@ public class TransformTool : ITool
         ArgumentNullException.ThrowIfNull(ctx);
         if (_activeSession == null || ctx.ActiveLayer == null) return;
 
-        int w = _activeSession.OriginalBounds.Width;
-        int h = _activeSession.OriginalBounds.Height;
-
-        for (int y = 0; y < h; y++)
+        if (_startedFromFloating)
         {
-            int dstY = _activeSession.OriginalBounds.Top + y;
-            for (int x = 0; x < w; x++)
+            if (ctx.Selection != null)
             {
-                int dstX = _activeSession.OriginalBounds.Left + x;
-                ctx.ActiveLayer.SetPixel(dstX, dstY, _activeSession.OriginalPixels[y * w + x]);
+                _floatingSelectionBefore.Restore(ctx.Selection);
             }
         }
+        else
+        {
+            int w = _activeSession.OriginalBounds.Width;
+            int h = _activeSession.OriginalBounds.Height;
+            int layerW = ctx.ActiveLayer.Width;
+            int layerH = ctx.ActiveLayer.Height;
+            bool hasMask = _liftedMask != null && _liftedMask.Length == w * h;
 
-        ctx.ActiveLayer.Invalidate();
+            for (int y = 0; y < h; y++)
+            {
+                int dstY = _activeSession.OriginalBounds.Top + y;
+                if ((uint)dstY >= (uint)layerH) continue;
+
+                int rowOffset = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    int idx = rowOffset + x;
+                    if (hasMask && !_liftedMask![idx])
+                    {
+                        continue;
+                    }
+
+                    int dstX = _activeSession.OriginalBounds.Left + x;
+                    if ((uint)dstX >= (uint)layerW) continue;
+
+                    ctx.ActiveLayer.SetPixelRaw(dstX, dstY, _activeSession.OriginalPixels[idx]);
+                }
+            }
+
+            ctx.ActiveLayer.Invalidate();
+        }
+
         _activeSession = null;
         _activeHandle = TransformHandle.None;
+        _hoveredHandle = TransformHandle.None;
+        _startedFromFloating = false;
+        _liftedMask = null;
     }
 
     public IReadOnlyList<(int X, int Y, PixelColor Color)> GetPreviewPixels(ToolContext ctx)

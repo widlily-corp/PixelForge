@@ -836,5 +836,197 @@ public class ToolTests
         selection.Bounds.Height.Should().Be(3);
     }
 
+    [Fact]
+    public void ToolContext_SymmetryAxisMoveOnEvenCanvas_HasNoOnePixelJump_AndChecksBoundsPerPoint()
+    {
+        var ctx = CreateContext(16, 16);
+        ctx.SymmetryX = true;
+
+        ctx.SymmetryAxisX = 8; // default center: x=2 -> 13
+        ctx.GetSymmetricX(2).Should().Be(13);
+
+        ctx.SymmetryAxisX = 7; // shift 1px left -> reflected shifts 2px left (11, not 12)
+        ctx.GetSymmetricX(2).Should().Be(11);
+
+        ctx.SymmetryAxisX = 9; // shift 1px right -> reflected shifts 2px right (15)
+        ctx.GetSymmetricX(2).Should().Be(15);
+
+        // Independent per-point bounds: (-1, 5) is out of bounds, but with SymmetryAxisX=2 its reflection (4, 5) is in bounds
+        ctx.SymmetryAxisX = 2;
+        var points = new List<(int X, int Y)>();
+        ctx.ForEachSymmetricPoint(-1, 5, (px, py) => points.Add((px, py)));
+        points.Should().ContainSingle().Which.Should().Be((4, 5));
+    }
+
+    [Fact]
+    public void FillTool_GlobalReplace_WithFloatingSelectionAndDifferentSeedColors_RespectsOffsetAndBothColors()
+    {
+        var ctx = CreateContext(12, 12);
+        ctx.SymmetryX = true;
+        ctx.SymmetryAxisX = 6;
+        ctx.FillContiguous = false;
+        ctx.PrimaryColor = PixelColor.Green;
+
+        // Floating selection covers [2..10) x [2..6) via Offset
+        var mask = new bool[8 * 4];
+        Array.Fill(mask, true);
+        mask[0] = false; // Exclude (2, 2) via mask
+        ctx.Selection.Select(new SKRectI(0, 0, 8, 4), mask: mask);
+        ctx.Selection.IsFloating = true;
+        ctx.Selection.OffsetX = 2;
+        ctx.Selection.OffsetY = 2;
+
+        // Left seed is Red, right symmetric seed is Blue
+        ctx.ActiveLayer.SetPixel(2, 2, PixelColor.Red);  // Unmasked corner -> untouched
+        ctx.ActiveLayer.SetPixel(3, 3, PixelColor.Red);  // Seed 1 (Red)
+        ctx.ActiveLayer.SetPixel(4, 3, PixelColor.Red);
+        ctx.ActiveLayer.SetPixel(8, 3, PixelColor.Blue); // Seed 2 (Blue, symmetric of x=3 around 6 is 11-3=8)
+        ctx.ActiveLayer.SetPixel(9, 4, PixelColor.Blue);
+        ctx.ActiveLayer.SetPixel(0, 0, PixelColor.Red);  // Outside selection -> untouched
+
+        var fill = new FillTool();
+        fill.OnPointerDown(ctx, 3, 3);
+
+        ctx.ActiveLayer.GetPixel(2, 2).Should().Be(PixelColor.Red);
+        ctx.ActiveLayer.GetPixel(3, 3).Should().Be(PixelColor.Green);
+        ctx.ActiveLayer.GetPixel(4, 3).Should().Be(PixelColor.Green);
+        ctx.ActiveLayer.GetPixel(8, 3).Should().Be(PixelColor.Green);
+        ctx.ActiveLayer.GetPixel(9, 4).Should().Be(PixelColor.Green);
+        ctx.ActiveLayer.GetPixel(0, 0).Should().Be(PixelColor.Red);
+    }
+
+    [Fact]
+    public void SelectionTool_MaskAndUndoRedo_LiftStampDelete_AreReversibleAndRespectAlphaLock()
+    {
+        var ctx = CreateContext(10, 10);
+        ctx.ActiveLayer.SetPixel(1, 1, PixelColor.Red);
+        ctx.ActiveLayer.SetPixel(2, 1, PixelColor.Blue); // Masked out
+
+        var mask = new[] { true, false, false, false };
+        ctx.Selection.Select(new SKRectI(1, 1, 3, 3), mask: mask);
+
+        var tool = new SelectionTool();
+
+        // 1. Lift respects mask and is undoable
+        tool.Lift(ctx);
+        ctx.Selection.IsFloating.Should().BeTrue();
+        ctx.ActiveLayer.GetPixel(1, 1).Should().Be(PixelColor.Transparent);
+        ctx.ActiveLayer.GetPixel(2, 1).Should().Be(PixelColor.Blue);
+
+        ctx.History.Undo();
+        ctx.Selection.IsFloating.Should().BeFalse();
+        ctx.ActiveLayer.GetPixel(1, 1).Should().Be(PixelColor.Red);
+
+        ctx.History.Redo();
+        ctx.Selection.IsFloating.Should().BeTrue();
+        ctx.ActiveLayer.GetPixel(1, 1).Should().Be(PixelColor.Transparent);
+
+        // 2. Move & Stamp on alpha-locked layer skips transparent destination without recording bogus delta
+        ctx.Selection.OffsetX = 4;
+        ctx.Selection.OffsetY = 4; // Destination (5,5) is transparent
+        ctx.ActiveLayer.IsAlphaLocked = true;
+        tool.Stamp(ctx);
+        ctx.ActiveLayer.GetPixel(5, 5).Should().Be(PixelColor.Transparent);
+        ctx.Selection.IsFloating.Should().BeFalse();
+
+        // Undo Stamp restores floating state
+        ctx.History.Undo();
+        ctx.Selection.IsFloating.Should().BeTrue();
+        ctx.Selection.OffsetX.Should().Be(4);
+
+        // Stamp with alpha lock off writes pixel and is undoable
+        ctx.ActiveLayer.IsAlphaLocked = false;
+        tool.Stamp(ctx);
+        ctx.ActiveLayer.GetPixel(5, 5).Should().Be(PixelColor.Red);
+
+        // 3. Delete on masked selection only deletes masked pixel and is undoable
+        ctx.Selection.Select(new SKRectI(1, 1, 3, 3), mask: mask);
+        ctx.ActiveLayer.SetPixel(1, 1, PixelColor.Yellow);
+        tool.Delete(ctx);
+        ctx.ActiveLayer.GetPixel(1, 1).Should().Be(PixelColor.Transparent);
+        ctx.ActiveLayer.GetPixel(2, 1).Should().Be(PixelColor.Blue);
+        ctx.Selection.IsActive.Should().BeFalse();
+
+        ctx.History.Undo();
+        ctx.Selection.IsActive.Should().BeTrue();
+        ctx.ActiveLayer.GetPixel(1, 1).Should().Be(PixelColor.Yellow);
+    }
+
+    [Fact]
+    public void SelectionTool_OutOfBoundsDragAndPreview_DoesNotClampToOnePixelEdgeAndClipsPreview()
+    {
+        var ctx = CreateContext(8, 8);
+        var tool = new SelectionTool();
+
+        // Drag completely outside canvas
+        tool.OnPointerDown(ctx, -5, -5);
+        tool.OnPointerMove(ctx, -2, -2);
+        tool.GetPreviewPixels(ctx).Should().BeEmpty();
+        tool.OnPointerUp(ctx, -2, -2);
+        ctx.Selection.IsActive.Should().BeFalse();
+
+        // Partially overlapping drag clips preview to canvas bounds
+        tool.OnPointerDown(ctx, -2, -2);
+        tool.OnPointerMove(ctx, 3, 3);
+        var preview = tool.GetPreviewPixels(ctx);
+        preview.Should().NotBeEmpty();
+        preview.Should().OnlyContain(p => p.X >= 0 && p.X < 8 && p.Y >= 0 && p.Y < 8);
+
+        tool.OnCanceled(ctx);
+        tool.GetPreviewPixels(ctx).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void FreehandAndShapeTools_OnCanceled_RollsBackMidStrokeMutationsAndInvalidatesLayer()
+    {
+        ITool[] freehandTools =
+        [
+            new PencilTool(),
+            new EraserTool(),
+            new DitherBrushTool(),
+            new PatternBrushTool(),
+            new ShadeBrushTool(),
+            new SprayBrushTool(seed: 1) { Density = 1.0f, Radius = 1 }
+        ];
+
+        foreach (var tool in freehandTools)
+        {
+            var ctx = CreateContext(8, 8);
+            ctx.ActiveLayer.SetPixel(3, 3, PixelColor.Blue);
+            int invalidations = 0;
+            ctx.ActiveLayer.PixelsChanged += () => invalidations++;
+
+            tool.OnPointerDown(ctx, 3, 3);
+            tool.OnPointerMove(ctx, 4, 3);
+            invalidations.Should().BeGreaterThan(0, $"{tool.GetType().Name} must invalidate mid-stroke");
+
+            int beforeCancelInvalidations = invalidations;
+            tool.OnCanceled(ctx);
+
+            ctx.ActiveLayer.GetPixel(3, 3).Should().Be(PixelColor.Blue, $"{tool.GetType().Name} must restore pixel on cancel");
+            ctx.ActiveLayer.GetPixel(4, 3).Should().Be(PixelColor.Transparent, $"{tool.GetType().Name} must restore new pixel on cancel");
+            invalidations.Should().BeGreaterThan(beforeCancelInvalidations, $"{tool.GetType().Name} must invalidate on cancel");
+            ctx.History.CanUndo.Should().BeFalse($"{tool.GetType().Name} cancel must not push undo command");
+
+            // OnPointerUp after OnCanceled must be a no-op
+            tool.OnPointerUp(ctx, 5, 3);
+            ctx.History.CanUndo.Should().BeFalse();
+        }
+
+        ITool[] shapeTools = [new LineTool(), new RectangleTool(), new EllipseTool(), new GradientTool()];
+        foreach (var shape in shapeTools)
+        {
+            var ctx = CreateContext(8, 8);
+            shape.OnPointerDown(ctx, 1, 1);
+            shape.OnPointerMove(ctx, 5, 5);
+            shape.GetPreviewPixels(ctx).Should().NotBeEmpty();
+
+            shape.OnCanceled(ctx);
+            shape.GetPreviewPixels(ctx).Should().BeEmpty();
+            shape.OnPointerUp(ctx, 5, 5);
+            ctx.History.CanUndo.Should().BeFalse();
+        }
+    }
+
     #endregion
 }

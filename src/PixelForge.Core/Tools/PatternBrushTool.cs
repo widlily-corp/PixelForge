@@ -15,16 +15,14 @@ public class PatternBrushTool : ITool
     private readonly List<PixelDelta> _deltas = new();
     private readonly List<StrokeStep> _steps = new();
     private readonly StrokeStabilizer _stabilizer = new();
-    private readonly Action<int, int> _symmetricPlotDelegate;
 
-    private ToolContext? _currentCtx;
     private bool _isDrawing;
     private int _lastX;
     private int _lastY;
     private int _brushSize = 1;
 
     public string Name => "Pattern Brush";
-    public string Shortcut => "W";
+    public string Shortcut => "P";
     public string IconKey => "IconPatternBrush";
 
     /// <summary>
@@ -71,7 +69,6 @@ public class PatternBrushTool : ITool
     /// </summary>
     public PatternBrushTool()
     {
-        _symmetricPlotDelegate = PlotSymmetricPoint;
     }
 
     /// <summary>
@@ -90,7 +87,11 @@ public class PatternBrushTool : ITool
     {
         ArgumentNullException.ThrowIfNull(ctx);
 
-        _currentCtx = ctx;
+        if (_isDrawing)
+        {
+            OnCanceled(ctx);
+        }
+
         _visited.Clear();
         _deltas.Clear();
         _steps.Clear();
@@ -105,7 +106,10 @@ public class PatternBrushTool : ITool
         _lastX = x;
         _lastY = y;
 
-        DrawStep(x, y);
+        if (DrawStep(ctx, x, y, applyToLayer: true))
+        {
+            ctx.ActiveLayer.Invalidate();
+        }
     }
 
     /// <inheritdoc/>
@@ -118,8 +122,6 @@ public class PatternBrushTool : ITool
             return;
         }
 
-        _currentCtx = ctx;
-
         if (_stabilizer.Strength > 0)
         {
             (x, y) = _stabilizer.Process(x, y);
@@ -130,9 +132,22 @@ public class PatternBrushTool : ITool
             return;
         }
 
-        DrawLine(_lastX, _lastY, x, y);
+        var state = new PatternStrokeState(this, ctx, applyToLayer: true, mutated: false);
+        ToolDrawHelper.TraceLine(_lastX, _lastY, x, y, includeStart: false, ref state, static (ref PatternStrokeState s, int px, int py) =>
+        {
+            if (s.Tool.DrawStep(s.Ctx, px, py, s.ApplyToLayer))
+            {
+                s.Mutated = true;
+            }
+        });
+
         _lastX = x;
         _lastY = y;
+
+        if (state.Mutated)
+        {
+            ctx.ActiveLayer.Invalidate();
+        }
     }
 
     /// <inheritdoc/>
@@ -145,29 +160,45 @@ public class PatternBrushTool : ITool
             return;
         }
 
-        _currentCtx = ctx;
-
         if (_stabilizer.Strength > 0)
         {
-            (x, y) = _stabilizer.Process(x, y);
+            (x, y) = _stabilizer.Flush(x, y);
         }
 
         if (x != _lastX || y != _lastY)
         {
-            DrawLine(_lastX, _lastY, x, y);
+            var state = new PatternStrokeState(this, ctx, applyToLayer: false, mutated: false);
+            ToolDrawHelper.TraceLine(_lastX, _lastY, x, y, includeStart: false, ref state, static (ref PatternStrokeState s, int px, int py) =>
+            {
+                s.Tool.DrawStep(s.Ctx, px, py, s.ApplyToLayer);
+            });
         }
 
-        if (_deltas.Count > 0)
-        {
-            var command = new DrawPixelsCommand(ctx.ActiveLayer, _deltas.ToArray(), ctx.Canvas, ctx.Canvas?.CurrentFrameIndex, "Pattern Brush Stroke");
-            ctx.History.ExecuteCommand(command);
-        }
+        ToolDrawHelper.CommitDrawCommand(ctx, _deltas, "Pattern Brush Stroke");
 
         _visited.Clear();
         _deltas.Clear();
         _steps.Clear();
+        _stabilizer.Reset();
         _isDrawing = false;
-        _currentCtx = null;
+    }
+
+    /// <inheritdoc/>
+    public void OnCanceled(ToolContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        if (!_isDrawing)
+        {
+            return;
+        }
+
+        ToolDrawHelper.RollbackDeltas(ctx.ActiveLayer, _deltas);
+        _visited.Clear();
+        _deltas.Clear();
+        _steps.Clear();
+        _stabilizer.Reset();
+        _isDrawing = false;
     }
 
     /// <inheritdoc/>
@@ -176,40 +207,10 @@ public class PatternBrushTool : ITool
         return Array.Empty<(int X, int Y, PixelColor Color)>();
     }
 
-    private void DrawLine(int x0, int y0, int x1, int y1)
+    private bool DrawStep(ToolContext ctx, int x, int y, bool applyToLayer)
     {
-        int dx = Math.Abs(x1 - x0);
-        int sx = x0 < x1 ? 1 : -1;
-        int dy = -Math.Abs(y1 - y0);
-        int sy = y0 < y1 ? 1 : -1;
-        int err = dx + dy;
+        bool mutated = false;
 
-        while (true)
-        {
-            int e2 = 2 * err;
-            if (e2 >= dy)
-            {
-                err += dy;
-                x0 += sx;
-            }
-
-            if (e2 <= dx)
-            {
-                err += dx;
-                y0 += sy;
-            }
-
-            DrawStep(x0, y0);
-
-            if (x0 == x1 && y0 == y1)
-            {
-                break;
-            }
-        }
-    }
-
-    private void DrawStep(int x, int y)
-    {
         if (PixelPerfect && _brushSize == 1)
         {
             if (_steps.Count >= 2)
@@ -219,37 +220,57 @@ public class PatternBrushTool : ITool
 
                 if (PixelPerfectAlgorithm.IsCornerJaggie(p0.X, p0.Y, p1.X, p1.Y, x, y))
                 {
-                    RollbackStep(p1);
+                    if (RollbackStep(ctx, p1))
+                    {
+                        mutated = true;
+                    }
                     _steps.RemoveAt(_steps.Count - 1);
                 }
             }
         }
 
         int deltaStart = _deltas.Count;
-        PlotBrushFootprint(x, y);
+        PlotBrushFootprint(ctx, x, y, applyToLayer);
+        if (_deltas.Count > deltaStart)
+        {
+            mutated = true;
+        }
 
         if (PixelPerfect && _brushSize == 1)
         {
             _steps.Add(new StrokeStep(x, y, deltaStart));
         }
+
+        return mutated;
     }
 
-    private void RollbackStep(StrokeStep step)
+    private bool RollbackStep(ToolContext ctx, StrokeStep step)
     {
+        bool reverted = false;
+        int width = ctx.Canvas.Width;
+
         for (int i = _deltas.Count - 1; i >= step.DeltaStartIndex; i--)
         {
             var delta = _deltas[i];
-            _currentCtx!.ActiveLayer.SetPixel(delta.X, delta.Y, delta.OldColor);
-            _visited.Remove(delta.Y * _currentCtx.Canvas.Width + delta.X);
+            ctx.ActiveLayer.SetPixelRaw(delta.X, delta.Y, delta.OldColor);
+            _visited.Remove(delta.Y * width + delta.X);
             _deltas.RemoveAt(i);
+            reverted = true;
         }
+
+        return reverted;
     }
 
-    private void PlotBrushFootprint(int centerX, int centerY)
+    private void PlotBrushFootprint(ToolContext ctx, int centerX, int centerY, bool applyToLayer)
     {
+        var plotState = (Tool: this, Ctx: ctx, Apply: applyToLayer);
+
         if (_brushSize == 1)
         {
-            _currentCtx!.ForEachSymmetricPoint(centerX, centerY, _symmetricPlotDelegate);
+            ctx.ForEachSymmetricPoint(centerX, centerY, ref plotState, static (ref (PatternBrushTool Tool, ToolContext Ctx, bool Apply) s, int px, int py) =>
+            {
+                s.Tool.PlotSymmetricPoint(s.Ctx, px, py, s.Apply);
+            });
             return;
         }
 
@@ -263,19 +284,22 @@ public class PatternBrushTool : ITool
         {
             for (int x = startX; x < endX; x++)
             {
-                _currentCtx!.ForEachSymmetricPoint(x, y, _symmetricPlotDelegate);
+                ctx.ForEachSymmetricPoint(x, y, ref plotState, static (ref (PatternBrushTool Tool, ToolContext Ctx, bool Apply) s, int px, int py) =>
+                {
+                    s.Tool.PlotSymmetricPoint(s.Ctx, px, py, s.Apply);
+                });
             }
         }
     }
 
-    private void PlotSymmetricPoint(int px, int py)
+    private void PlotSymmetricPoint(ToolContext ctx, int px, int py, bool applyToLayer)
     {
-        if (_currentCtx!.Selection.IsActive && !_currentCtx.Selection.Contains(px, py))
+        if (ctx.Selection.IsActive && !ctx.Selection.Contains(px, py))
         {
             return;
         }
 
-        int index = py * _currentCtx.Canvas.Width + px;
+        int index = py * ctx.Canvas.Width + px;
         if (_visited.Contains(index))
         {
             return;
@@ -288,10 +312,10 @@ public class PatternBrushTool : ITool
         }
 
         _visited.Add(index);
-        var newColor = isSet ? _currentCtx.PrimaryColor : _currentCtx.SecondaryColor;
-        var oldColor = _currentCtx.ActiveLayer.GetPixel(px, py);
+        var newColor = isSet ? ctx.PrimaryColor : ctx.SecondaryColor;
+        var oldColor = ctx.ActiveLayer.GetPixel(px, py);
 
-        if (_currentCtx.ActiveLayer.IsAlphaLocked && oldColor.A == 0)
+        if (ctx.ActiveLayer.IsAlphaLocked && oldColor.A == 0)
         {
             return;
         }
@@ -299,8 +323,19 @@ public class PatternBrushTool : ITool
         if (oldColor != newColor)
         {
             _deltas.Add(new PixelDelta(px, py, oldColor, newColor));
-            _currentCtx.ActiveLayer.SetPixel(px, py, newColor);
+            if (applyToLayer)
+            {
+                ctx.ActiveLayer.SetPixelRaw(px, py, newColor);
+            }
         }
+    }
+
+    private struct PatternStrokeState(PatternBrushTool tool, ToolContext ctx, bool applyToLayer, bool mutated)
+    {
+        public PatternBrushTool Tool = tool;
+        public ToolContext Ctx = ctx;
+        public bool ApplyToLayer = applyToLayer;
+        public bool Mutated = mutated;
     }
 
     private readonly struct StrokeStep

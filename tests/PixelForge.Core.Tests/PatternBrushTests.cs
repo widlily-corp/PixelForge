@@ -154,7 +154,7 @@ public class PatternBrushTests
 
         // Assert
         tool.Name.Should().Be("Pattern Brush");
-        tool.Shortcut.Should().Be("W");
+        tool.Shortcut.Should().Be("P");
         tool.IconKey.Should().Be("IconPatternBrush");
         tool.BrushSize.Should().Be(1);
         tool.Pattern.Should().Be(PatternPresets.Checkerboard);
@@ -396,6 +396,52 @@ public class PatternBrushTests
         // Redo
         ctx.History.Redo();
         ctx.ActiveLayer.GetPixel(3, 3).Should().Be(PixelColor.Red);
+    }
+
+    [Fact]
+    public void PatternBrushTool_Stabilizer_FlushesToReleasePointOnPointerUp()
+    {
+        var ctx = CreateContext(32, 32);
+        ctx.PrimaryColor = PixelColor.Red;
+        var tool = new PatternBrushTool(PatternPreset.Solid, brushSize: 1)
+        {
+            StabilizerStrength = 10
+        };
+
+        tool.OnPointerDown(ctx, 0, 0);
+        tool.OnPointerMove(ctx, 20, 0);
+        tool.OnPointerUp(ctx, 20, 0);
+
+        ctx.ActiveLayer.GetPixel(20, 0).Should().Be(PixelColor.Red);
+    }
+
+    [Fact]
+    public void PatternBrushTool_OnCanceled_RollsBackStrokeAndResetsStabilizer()
+    {
+        var ctx = CreateContext(16, 16);
+        ctx.PrimaryColor = PixelColor.Red;
+        int invalidated = 0;
+        ctx.ActiveLayer.PixelsChanged += () => invalidated++;
+
+        var tool = new PatternBrushTool(PatternPreset.Solid, brushSize: 1)
+        {
+            StabilizerStrength = 5
+        };
+
+        tool.OnPointerDown(ctx, 2, 2);
+        tool.OnPointerMove(ctx, 6, 2);
+        invalidated.Should().BeGreaterThan(0);
+
+        tool.OnCanceled(ctx);
+
+        ctx.ActiveLayer.GetPixel(2, 2).Should().Be(PixelColor.Transparent);
+        ctx.ActiveLayer.GetPixel(6, 2).Should().Be(PixelColor.Transparent);
+        ctx.History.CanUndo.Should().BeFalse();
+        tool.Stabilizer.HasStarted.Should().BeFalse();
+
+        // Subsequent PointerUp after cancel is a no-op
+        tool.OnPointerUp(ctx, 6, 2);
+        ctx.History.CanUndo.Should().BeFalse();
     }
 
     #endregion

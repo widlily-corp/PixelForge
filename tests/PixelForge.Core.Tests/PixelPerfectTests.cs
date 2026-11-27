@@ -725,5 +725,32 @@ public class PixelPerfectTests
         ctx.ActiveLayer.GetPixel(8, 8).Should().Be(PixelColor.Cyan);
     }
 
+    [Fact]
+    public void PencilTool_PixelPerfectRollback_TiesVisitedRemovalToRevertedDeltasOnly()
+    {
+        var canvas = new PixelCanvas(8, 8);
+        var history = new UndoRedoService();
+        var ctx = new ToolContext(canvas, canvas.ActiveLayer!, history, primaryColor: PixelColor.Red);
+
+        // Pre-fill (1, 0) with Red so step (1, 0) produces NO delta when visited
+        ctx.ActiveLayer.SetPixel(1, 0, PixelColor.Red);
+        ctx.IsPixelPerfect = true;
+
+        var tool = new PencilTool();
+        tool.OnPointerDown(ctx, 0, 0);
+        tool.OnPointerMove(ctx, 1, 0);
+        tool.OnPointerMove(ctx, 1, 1); // Triggers rollback of (1, 0)
+        tool.OnPointerUp(ctx, 1, 1);
+
+        // Pre-existing Red at (1, 0) must remain untouched because no delta was recorded for it
+        ctx.ActiveLayer.GetPixel(1, 0).Should().Be(PixelColor.Red);
+        ctx.ActiveLayer.GetPixel(0, 0).Should().Be(PixelColor.Red);
+        ctx.ActiveLayer.GetPixel(1, 1).Should().Be(PixelColor.Red);
+
+        ctx.History.Undo();
+        ctx.ActiveLayer.GetPixel(1, 0).Should().Be(PixelColor.Red);
+        ctx.ActiveLayer.GetPixel(0, 0).Should().Be(PixelColor.Transparent);
+    }
+
     #endregion
 }

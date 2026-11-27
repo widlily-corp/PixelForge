@@ -76,11 +76,18 @@ public class RectangleTool : ITool
 
         DrawRectanglePoints(ctx, _startX, _startY, _currentX, _currentY, IsFilled, isPreview: false);
 
-        if (_deltas.Count > 0)
-        {
-            var command = new DrawPixelsCommand(ctx.ActiveLayer, _deltas.ToArray(), ctx.Canvas, ctx.Canvas?.CurrentFrameIndex, IsFilled ? "Draw Filled Rectangle" : "Draw Rectangle Outline");
-            ctx.History.ExecuteCommand(command);
-        }
+        ToolDrawHelper.CommitDrawCommand(ctx, _deltas, IsFilled ? "Draw Filled Rectangle" : "Draw Rectangle Outline");
+
+        _isDragging = false;
+        _previewPixels.Clear();
+        _previewVisited.Clear();
+        _deltas.Clear();
+        _drawVisited.Clear();
+    }
+
+    public void OnCanceled(ToolContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
 
         _isDragging = false;
         _previewPixels.Clear();
@@ -143,76 +150,17 @@ public class RectangleTool : ITool
 
     private void PlotPoint(ToolContext ctx, int x, int y, bool isPreview)
     {
-        PlotSingle(ctx, x, y, isPreview);
-
-        if (!ctx.SymmetryX && !ctx.SymmetryY)
+        var state = (Tool: this, Ctx: ctx, IsPreview: isPreview);
+        ctx.ForEachSymmetricPoint(x, y, ref state, static (ref (RectangleTool Tool, ToolContext Ctx, bool IsPreview) s, int px, int py) =>
         {
-            return;
-        }
-
-        int sx = ctx.SymmetryX ? ctx.GetSymmetricX(x) : x;
-        int sy = ctx.SymmetryY ? ctx.GetSymmetricY(y) : y;
-
-        bool validSx = ctx.SymmetryX && sx >= 0 && sx < ctx.Canvas.Width && sx != x;
-        bool validSy = ctx.SymmetryY && sy >= 0 && sy < ctx.Canvas.Height && sy != y;
-
-        if (validSx)
-        {
-            PlotSingle(ctx, sx, y, isPreview);
-        }
-
-        if (validSy)
-        {
-            PlotSingle(ctx, x, sy, isPreview);
-        }
-
-        if (validSx && validSy)
-        {
-            PlotSingle(ctx, sx, sy, isPreview);
-        }
-    }
-
-    private void PlotSingle(ToolContext ctx, int px, int py, bool isPreview)
-    {
-        if ((uint)px >= (uint)ctx.Canvas.Width || (uint)py >= (uint)ctx.Canvas.Height)
-        {
-            return;
-        }
-
-        if (ctx.Selection.IsActive && !ctx.Selection.Contains(px, py))
-        {
-            return;
-        }
-
-        int index = py * ctx.Canvas.Width + px;
-        if (isPreview)
-        {
-            if (_previewVisited.Add(index))
+            if (s.IsPreview)
             {
-                if (ctx.ActiveLayer.IsAlphaLocked && ctx.ActiveLayer.GetPixel(px, py).A == 0)
-                {
-                    return;
-                }
-
-                _previewPixels.Add((px, py, ctx.PrimaryColor));
+                ToolDrawHelper.TryAddPreviewPixel(s.Ctx, px, py, s.Tool._previewVisited, s.Tool._previewPixels, s.Ctx.PrimaryColor);
             }
-        }
-        else
-        {
-            if (_drawVisited.Add(index))
+            else
             {
-                var oldColor = ctx.ActiveLayer.GetPixel(px, py);
-                if (ctx.ActiveLayer.IsAlphaLocked && oldColor.A == 0)
-                {
-                    return;
-                }
-
-                if (oldColor != ctx.PrimaryColor)
-                {
-                    _deltas.Add(new PixelDelta(px, py, oldColor, ctx.PrimaryColor));
-                    ctx.ActiveLayer.SetPixel(px, py, ctx.PrimaryColor);
-                }
+                ToolDrawHelper.TryPlotSingle(s.Ctx, px, py, s.Tool._drawVisited, s.Tool._deltas, s.Ctx.PrimaryColor, applyToLayer: false);
             }
-        }
+        });
     }
 }

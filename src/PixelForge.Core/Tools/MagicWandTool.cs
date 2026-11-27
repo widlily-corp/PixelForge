@@ -1,3 +1,4 @@
+using System.Buffers;
 using PixelForge.Core.Models;
 using SkiaSharp;
 
@@ -8,8 +9,14 @@ namespace PixelForge.Core.Tools;
 /// </summary>
 public class MagicWandTool : ITool
 {
+    private readonly Queue<int> _bfsQueue = new();
+    private readonly List<(int X, int Y)> _seedBuffer = new(4);
+    private readonly List<PixelColor> _uniqueSeedColors = new(4);
+
     private int? _tolerance;
+    private int? _lastCtxTolerance;
     private bool? _contiguous;
+    private bool? _lastCtxContiguous;
 
     public string Name => "Magic Wand";
     public string Shortcut => "W";
@@ -20,8 +27,8 @@ public class MagicWandTool : ITool
     /// </summary>
     public int Tolerance
     {
-        get => _tolerance ?? 0;
-        set => _tolerance = value;
+        get => _tolerance ?? _lastCtxTolerance ?? 0;
+        set => _tolerance = Math.Clamp(value, 0, 510);
     }
 
     /// <summary>
@@ -29,7 +36,7 @@ public class MagicWandTool : ITool
     /// </summary>
     public bool Contiguous
     {
-        get => _contiguous ?? true;
+        get => _contiguous ?? _lastCtxContiguous ?? true;
         set => _contiguous = value;
     }
 
@@ -44,13 +51,18 @@ public class MagicWandTool : ITool
 
     public MagicWandTool(int tolerance, bool contiguous = true)
     {
-        _tolerance = tolerance;
+        _tolerance = Math.Clamp(tolerance, 0, 510);
         _contiguous = contiguous;
     }
 
     public void OnPointerDown(ToolContext ctx, int x, int y)
     {
         ArgumentNullException.ThrowIfNull(ctx);
+
+        if (ctx.Selection.IsFloating)
+        {
+            SelectionTool.StampWithHistory(ctx);
+        }
 
         if ((uint)x >= (uint)ctx.Canvas.Width || (uint)y >= (uint)ctx.Canvas.Height)
         {
@@ -59,16 +71,25 @@ public class MagicWandTool : ITool
             return;
         }
 
-        if (ctx.Selection.IsFloating)
+        int ctxTolerance = Math.Clamp(ctx.FillTolerance, 0, 510);
+        if (_lastCtxTolerance.HasValue && ctxTolerance != _lastCtxTolerance.Value)
         {
-            ctx.Selection.Stamp(ctx.ActiveLayer);
+            _tolerance = null;
         }
+        _lastCtxTolerance = ctxTolerance;
 
-        int tolerance = _tolerance ?? ctx.FillTolerance;
+        if (_lastCtxContiguous.HasValue && ctx.FillContiguous != _lastCtxContiguous.Value)
+        {
+            _contiguous = null;
+        }
+        _lastCtxContiguous = ctx.FillContiguous;
+
+        int tolerance = _tolerance ?? ctxTolerance;
         bool contiguous = _contiguous ?? ctx.FillContiguous;
 
-        var seeds = ctx.GetSymmetricPoints(x, y);
-        Select(ctx.ActiveLayer, seeds, tolerance, contiguous, ctx.Selection);
+        Span<(int X, int Y)> seeds = stackalloc (int, int)[4];
+        int seedCount = ctx.GetSymmetricPoints(x, y, seeds);
+        SelectCore(ctx.ActiveLayer, seeds[..seedCount], tolerance, contiguous, ctx.Selection);
     }
 
     public void OnPointerMove(ToolContext ctx, int x, int y)
@@ -77,6 +98,14 @@ public class MagicWandTool : ITool
 
     public void OnPointerUp(ToolContext ctx, int x, int y)
     {
+    }
+
+    public void OnCanceled(ToolContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        _bfsQueue.Clear();
+        _seedBuffer.Clear();
+        _uniqueSeedColors.Clear();
     }
 
     public IReadOnlyList<(int X, int Y, PixelColor Color)> GetPreviewPixels(ToolContext ctx)
@@ -96,7 +125,9 @@ public class MagicWandTool : ITool
         SelectionModel? selection = null)
     {
         ArgumentNullException.ThrowIfNull(layer);
-        return Select(layer, new[] { (startX, startY) }, tolerance, contiguous, selection);
+        Span<(int X, int Y)> singleSeed = stackalloc (int, int)[1];
+        singleSeed[0] = (startX, startY);
+        return SelectCore(layer, singleSeed, tolerance, contiguous, selection);
     }
 
     /// <summary>
@@ -112,87 +143,147 @@ public class MagicWandTool : ITool
         ArgumentNullException.ThrowIfNull(layer);
         ArgumentNullException.ThrowIfNull(seeds);
 
-        int w = layer.Width;
-        int h = layer.Height;
-        int totalPixels = w * h;
-        int clampedTolerance = Math.Clamp(tolerance, 0, 510);
-
-        var seedList = new List<(int X, int Y)>();
+        _seedBuffer.Clear();
         foreach (var s in seeds)
         {
-            if ((uint)s.X < (uint)w && (uint)s.Y < (uint)h)
-            {
-                seedList.Add(s);
-            }
+            _seedBuffer.Add(s);
         }
 
-        if (seedList.Count == 0)
+        int count = _seedBuffer.Count;
+        if (count == 0)
         {
             selection?.Clear();
             SelectedPixels = Array.Empty<(int X, int Y)>();
             return SelectedPixels;
         }
 
-        var targetColor = layer.GetPixel(seedList[0].X, seedList[0].Y);
+        var rented = count <= 16 ? null : ArrayPool<(int X, int Y)>.Shared.Rent(count);
+        Span<(int X, int Y)> stackSeeds = stackalloc (int, int)[16];
+        Span<(int X, int Y)> seedSpan = rented != null ? rented.AsSpan(0, count) : stackSeeds[..count];
+        for (int i = 0; i < count; i++)
+        {
+            seedSpan[i] = _seedBuffer[i];
+        }
+
+        try
+        {
+            return SelectCore(layer, seedSpan, tolerance, contiguous, selection);
+        }
+        finally
+        {
+            _seedBuffer.Clear();
+            if (rented != null)
+            {
+                ArrayPool<(int X, int Y)>.Shared.Return(rented);
+            }
+        }
+    }
+
+    private IReadOnlyList<(int X, int Y)> SelectCore(
+        Layer layer,
+        ReadOnlySpan<(int X, int Y)> seeds,
+        int tolerance,
+        bool contiguous,
+        SelectionModel? selection)
+    {
+        int w = layer.Width;
+        int h = layer.Height;
+        int totalPixels = w * h;
+        int clampedTolerance = Math.Clamp(tolerance, 0, 510);
+
+        Span<(int X, int Y)> validSeeds = seeds.Length <= 8
+            ? stackalloc (int, int)[seeds.Length]
+            : new (int, int)[seeds.Length];
+        int validSeedCount = 0;
+
+        for (int i = 0; i < seeds.Length; i++)
+        {
+            var s = seeds[i];
+            if ((uint)s.X < (uint)w && (uint)s.Y < (uint)h)
+            {
+                validSeeds[validSeedCount++] = s;
+            }
+        }
+
+        if (validSeedCount == 0)
+        {
+            selection?.Clear();
+            SelectedPixels = Array.Empty<(int X, int Y)>();
+            return SelectedPixels;
+        }
+
         var matched = new List<(int X, int Y)>();
 
         if (contiguous)
         {
-            var visited = new bool[totalPixels];
-            var queue = new Queue<int>();
+            bool[] visited = ArrayPool<bool>.Shared.Rent(totalPixels);
+            Array.Clear(visited, 0, totalPixels);
+            _bfsQueue.Clear();
 
-            for (int i = 0; i < seedList.Count; i++)
+            try
             {
-                var (sx, sy) = seedList[i];
-                int sIdx = sy * w + sx;
-                if (!visited[sIdx] && MatchesColor(layer.GetPixel(sx, sy), targetColor, clampedTolerance))
+                for (int i = 0; i < validSeedCount; i++)
                 {
-                    visited[sIdx] = true;
-                    queue.Enqueue(sIdx);
-                    matched.Add((sx, sy));
-                }
-            }
-
-            while (queue.Count > 0)
-            {
-                int cur = queue.Dequeue();
-                int cx = cur % w;
-                int cy = cur / w;
-
-                // 4-way neighborhood
-                if (cx > 0) TryEnqueue(cx - 1, cy);
-                if (cx < w - 1) TryEnqueue(cx + 1, cy);
-                if (cy > 0) TryEnqueue(cx, cy - 1);
-                if (cy < h - 1) TryEnqueue(cx, cy + 1);
-            }
-
-            void TryEnqueue(int nx, int ny)
-            {
-                int nIdx = ny * w + nx;
-                if (!visited[nIdx])
-                {
-                    visited[nIdx] = true;
-                    if (MatchesColor(layer.GetPixel(nx, ny), targetColor, clampedTolerance))
+                    var (sx, sy) = validSeeds[i];
+                    int sIdx = sy * w + sx;
+                    if (visited[sIdx])
                     {
-                        queue.Enqueue(nIdx);
-                        matched.Add((nx, ny));
+                        continue;
+                    }
+
+                    var targetColor = layer.GetPixel(sx, sy);
+                    visited[sIdx] = true;
+                    _bfsQueue.Enqueue(sIdx);
+                    matched.Add((sx, sy));
+
+                    while (_bfsQueue.Count > 0)
+                    {
+                        int cur = _bfsQueue.Dequeue();
+                        int cx = cur % w;
+                        int cy = cur / w;
+
+                        if (cx > 0) TryEnqueue(cx - 1, cy, w, layer, targetColor, clampedTolerance, visited, _bfsQueue, matched);
+                        if (cx < w - 1) TryEnqueue(cx + 1, cy, w, layer, targetColor, clampedTolerance, visited, _bfsQueue, matched);
+                        if (cy > 0) TryEnqueue(cx, cy - 1, w, layer, targetColor, clampedTolerance, visited, _bfsQueue, matched);
+                        if (cy < h - 1) TryEnqueue(cx, cy + 1, w, layer, targetColor, clampedTolerance, visited, _bfsQueue, matched);
                     }
                 }
+            }
+            finally
+            {
+                _bfsQueue.Clear();
+                ArrayPool<bool>.Shared.Return(visited);
             }
         }
         else
         {
+            _uniqueSeedColors.Clear();
+            for (int i = 0; i < validSeedCount; i++)
+            {
+                var c = layer.GetPixel(validSeeds[i].X, validSeeds[i].Y);
+                if (!_uniqueSeedColors.Contains(c))
+                {
+                    _uniqueSeedColors.Add(c);
+                }
+            }
+
             for (int gy = 0; gy < h; gy++)
             {
                 for (int gx = 0; gx < w; gx++)
                 {
                     var color = layer.GetPixel(gx, gy);
-                    if (MatchesColor(color, targetColor, clampedTolerance))
+                    for (int s = 0; s < _uniqueSeedColors.Count; s++)
                     {
-                        matched.Add((gx, gy));
+                        if (MatchesColor(color, _uniqueSeedColors[s], clampedTolerance))
+                        {
+                            matched.Add((gx, gy));
+                            break;
+                        }
                     }
                 }
             }
+
+            _uniqueSeedColors.Clear();
         }
 
         SelectedPixels = matched;
@@ -224,18 +315,40 @@ public class MagicWandTool : ITool
                 var bounds = new SKRectI(minX, minY, minX + rw, minY + rh);
 
                 var selectionPixels = new PixelColor[rw * rh];
+                var selectionMask = new bool[rw * rh];
                 for (int i = 0; i < matched.Count; i++)
                 {
                     var pt = matched[i];
                     int localIdx = (pt.Y - minY) * rw + (pt.X - minX);
                     selectionPixels[localIdx] = layer.GetPixel(pt.X, pt.Y);
+                    selectionMask[localIdx] = true;
                 }
 
-                selection.Select(bounds, selectionPixels);
+                selection.Select(bounds, selectionPixels, selectionMask);
             }
         }
 
         return matched;
+    }
+
+    private static void TryEnqueue(
+        int nx,
+        int ny,
+        int w,
+        Layer layer,
+        PixelColor targetColor,
+        int clampedTolerance,
+        bool[] visited,
+        Queue<int> queue,
+        List<(int X, int Y)> matched)
+    {
+        int nIdx = ny * w + nx;
+        if (!visited[nIdx] && MatchesColor(layer.GetPixel(nx, ny), targetColor, clampedTolerance))
+        {
+            visited[nIdx] = true;
+            queue.Enqueue(nIdx);
+            matched.Add((nx, ny));
+        }
     }
 
     private static bool MatchesColor(PixelColor a, PixelColor b, int tolerance)

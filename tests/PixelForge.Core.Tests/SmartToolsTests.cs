@@ -550,4 +550,51 @@ public class SmartToolsTests
         shadowCmd.Description.Should().Be("Generate Shadow");
         replaceCmd.Description.Should().Be("Replace Color");
     }
+
+    [Fact]
+    public void GenerateOutline_WithActiveSelection_PreservesUnselectedOpaquePixels()
+    {
+        var layer = new Layer("Test", 6, 6);
+        layer.SetPixel(2, 2, PixelColor.Red);
+        layer.SetPixel(2, 1, PixelColor.Blue); // Unselected opaque neighbor
+
+        var selection = new SelectionModel();
+        selection.Select(new SKRectI(2, 2, 3, 3));
+
+        var deltas = SmartTools.GenerateOutline(layer, PixelColor.Black, is8Way: false, thickness: 1, selection);
+
+        layer.GetPixel(2, 1).Should().Be(PixelColor.Blue);
+        layer.GetPixel(2, 3).Should().Be(PixelColor.Black);
+        deltas.Should().NotContain(d => d.X == 2 && d.Y == 1);
+    }
+
+    [Fact]
+    public void GenerateShadow_OpacityAboveOne_ClampsToOne()
+    {
+        var layer = new Layer("Test", 5, 5);
+        layer.SetPixel(1, 1, PixelColor.Red);
+
+        SmartTools.GenerateShadow(layer, PixelColor.Black, dx: 1, dy: 1, opacity: 1.5f);
+
+        layer.GetPixel(2, 2).A.Should().Be(255);
+    }
+
+    [Fact]
+    public void ApplyDeltas_WhenAlphaLocked_RespectsIsAlphaLocked()
+    {
+        var layer = new Layer("Test", 4, 4);
+        layer.SetPixel(1, 1, PixelColor.Red);
+        layer.IsAlphaLocked = true;
+
+        var deltas = new[]
+        {
+            new PixelDelta(0, 0, PixelColor.Transparent, PixelColor.Blue),
+            new PixelDelta(1, 1, PixelColor.Red, PixelColor.Green)
+        };
+
+        SmartTools.ApplyDeltas(layer, deltas);
+
+        layer.GetPixel(0, 0).Should().Be(PixelColor.Transparent);
+        layer.GetPixel(1, 1).Should().Be(PixelColor.Green);
+    }
 }

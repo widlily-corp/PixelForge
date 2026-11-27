@@ -64,13 +64,24 @@ public class LineTool : ITool
         _deltas.Clear();
         _drawVisited.Clear();
 
-        DrawLinePoints(ctx, _startX, _startY, _currentX, _currentY, isPreview: false);
-
-        if (_deltas.Count > 0)
+        var state = (Tool: this, Ctx: ctx, IsPreview: false);
+        ToolDrawHelper.TraceLine(_startX, _startY, _currentX, _currentY, includeStart: true, ref state, static (ref (LineTool Tool, ToolContext Ctx, bool IsPreview) s, int px, int py) =>
         {
-            var command = new DrawPixelsCommand(ctx.ActiveLayer, _deltas.ToArray(), ctx.Canvas, ctx.Canvas?.CurrentFrameIndex, "Draw Line");
-            ctx.History.ExecuteCommand(command);
-        }
+            s.Tool.PlotPoint(s.Ctx, px, py, s.IsPreview);
+        });
+
+        ToolDrawHelper.CommitDrawCommand(ctx, _deltas, "Draw Line");
+
+        _isDragging = false;
+        _previewPixels.Clear();
+        _previewVisited.Clear();
+        _deltas.Clear();
+        _drawVisited.Clear();
+    }
+
+    public void OnCanceled(ToolContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
 
         _isDragging = false;
         _previewPixels.Clear();
@@ -89,113 +100,26 @@ public class LineTool : ITool
         _previewPixels.Clear();
         _previewVisited.Clear();
 
-        DrawLinePoints(ctx, _startX, _startY, _currentX, _currentY, isPreview: true);
-    }
-
-    private void DrawLinePoints(ToolContext ctx, int x0, int y0, int x1, int y1, bool isPreview)
-    {
-        int dx = Math.Abs(x1 - x0);
-        int sx = x0 < x1 ? 1 : -1;
-        int dy = -Math.Abs(y1 - y0);
-        int sy = y0 < y1 ? 1 : -1;
-        int err = dx + dy;
-
-        while (true)
+        var state = (Tool: this, Ctx: ctx, IsPreview: true);
+        ToolDrawHelper.TraceLine(_startX, _startY, _currentX, _currentY, includeStart: true, ref state, static (ref (LineTool Tool, ToolContext Ctx, bool IsPreview) s, int px, int py) =>
         {
-            PlotPoint(ctx, x0, y0, isPreview);
-
-            if (x0 == x1 && y0 == y1)
-            {
-                break;
-            }
-
-            int e2 = 2 * err;
-            if (e2 >= dy)
-            {
-                err += dy;
-                x0 += sx;
-            }
-
-            if (e2 <= dx)
-            {
-                err += dx;
-                y0 += sy;
-            }
-        }
+            s.Tool.PlotPoint(s.Ctx, px, py, s.IsPreview);
+        });
     }
 
     private void PlotPoint(ToolContext ctx, int x, int y, bool isPreview)
     {
-        PlotSingle(ctx, x, y, isPreview);
-
-        if (!ctx.SymmetryX && !ctx.SymmetryY)
+        var state = (Tool: this, Ctx: ctx, IsPreview: isPreview);
+        ctx.ForEachSymmetricPoint(x, y, ref state, static (ref (LineTool Tool, ToolContext Ctx, bool IsPreview) s, int px, int py) =>
         {
-            return;
-        }
-
-        int sx = ctx.SymmetryX ? ctx.GetSymmetricX(x) : x;
-        int sy = ctx.SymmetryY ? ctx.GetSymmetricY(y) : y;
-
-        bool validSx = ctx.SymmetryX && sx >= 0 && sx < ctx.Canvas.Width && sx != x;
-        bool validSy = ctx.SymmetryY && sy >= 0 && sy < ctx.Canvas.Height && sy != y;
-
-        if (validSx)
-        {
-            PlotSingle(ctx, sx, y, isPreview);
-        }
-
-        if (validSy)
-        {
-            PlotSingle(ctx, x, sy, isPreview);
-        }
-
-        if (validSx && validSy)
-        {
-            PlotSingle(ctx, sx, sy, isPreview);
-        }
-    }
-
-    private void PlotSingle(ToolContext ctx, int px, int py, bool isPreview)
-    {
-        if ((uint)px >= (uint)ctx.Canvas.Width || (uint)py >= (uint)ctx.Canvas.Height)
-        {
-            return;
-        }
-
-        if (ctx.Selection.IsActive && !ctx.Selection.Contains(px, py))
-        {
-            return;
-        }
-
-        int index = py * ctx.Canvas.Width + px;
-        if (isPreview)
-        {
-            if (_previewVisited.Add(index))
+            if (s.IsPreview)
             {
-                if (ctx.ActiveLayer.IsAlphaLocked && ctx.ActiveLayer.GetPixel(px, py).A == 0)
-                {
-                    return;
-                }
-
-                _previewPixels.Add((px, py, ctx.PrimaryColor));
+                ToolDrawHelper.TryAddPreviewPixel(s.Ctx, px, py, s.Tool._previewVisited, s.Tool._previewPixels, s.Ctx.PrimaryColor);
             }
-        }
-        else
-        {
-            if (_drawVisited.Add(index))
+            else
             {
-                var oldColor = ctx.ActiveLayer.GetPixel(px, py);
-                if (ctx.ActiveLayer.IsAlphaLocked && oldColor.A == 0)
-                {
-                    return;
-                }
-
-                if (oldColor != ctx.PrimaryColor)
-                {
-                    _deltas.Add(new PixelDelta(px, py, oldColor, ctx.PrimaryColor));
-                    ctx.ActiveLayer.SetPixel(px, py, ctx.PrimaryColor);
-                }
+                ToolDrawHelper.TryPlotSingle(s.Ctx, px, py, s.Tool._drawVisited, s.Tool._deltas, s.Ctx.PrimaryColor, applyToLayer: false);
             }
-        }
+        });
     }
 }

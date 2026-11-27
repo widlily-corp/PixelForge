@@ -762,5 +762,55 @@ public class ShadeAndSprayToolTests
         actSpray.Should().NotThrow();
     }
 
+    [Fact]
+    public void ShadeBrushTool_TransparentPixels_SkippedWhenLightening()
+    {
+        var ctx = CreateContext(8, 8);
+        ctx.ActiveLayer.IsAlphaLocked = false;
+        var tool = new ShadeBrushTool { IsPrimary = false };
+
+        tool.OnPointerDown(ctx, 2, 2, isPrimary: false);
+        tool.OnPointerUp(ctx, 2, 2);
+
+        ctx.ActiveLayer.GetPixel(2, 2).Should().Be(PixelColor.Transparent);
+        ctx.History.CanUndo.Should().BeFalse();
+    }
+
+    [Fact]
+    public void ShadeBrushTool_ShiftBrightness_NoZeroToOneDiscontinuity()
+    {
+        var shiftedZero = ShadeBrushTool.ShiftBrightness(new PixelColor(0, 0, 0, 255), isDarker: false);
+        var shiftedOne = ShadeBrushTool.ShiftBrightness(new PixelColor(1, 1, 1, 255), isDarker: false);
+
+        shiftedZero.R.Should().Be(1);
+        shiftedOne.R.Should().Be(2);
+        shiftedZero.R.Should().BeLessThan(shiftedOne.R);
+    }
+
+    [Fact]
+    public void SprayBrushTool_ContextUpdatesOverrideStaleDefaults_AndExposesPreview()
+    {
+        var ctx = CreateContext(32, 32);
+        var tool = new SprayBrushTool(seed: 11)
+        {
+            Radius = 2,
+            Density = 1.0f
+        };
+
+        // First stroke uses tool's radius=2 at default ctx.SprayRadius=4
+        tool.OnPointerDown(ctx, 5, 5);
+        tool.GetPreviewPixels(ctx).Should().NotBeEmpty();
+        tool.OnPointerUp(ctx, 5, 5);
+        tool.GetPreviewPixels(ctx).Should().BeEmpty();
+        ctx.ActiveLayer.GetPixel(8, 5).Should().Be(PixelColor.Transparent);
+
+        // Updating ctx.SprayRadius should override stale tool setting
+        ctx.SprayRadius = 6;
+        ctx.SprayDensity = 1.0f;
+        tool.OnPointerDown(ctx, 20, 20);
+        tool.OnPointerUp(ctx, 20, 20);
+        ctx.ActiveLayer.GetPixel(26, 20).Should().Be(ctx.PrimaryColor);
+    }
+
     #endregion
 }

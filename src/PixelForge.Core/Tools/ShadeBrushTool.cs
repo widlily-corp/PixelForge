@@ -58,6 +58,11 @@ public class ShadeBrushTool : ITool
     {
         ArgumentNullException.ThrowIfNull(ctx);
 
+        if (_isDrawing)
+        {
+            OnCanceled(ctx);
+        }
+
         _isDarker = isPrimary;
         _visited.Clear();
         _deltas.Clear();
@@ -65,7 +70,17 @@ public class ShadeBrushTool : ITool
         _lastX = x;
         _lastY = y;
 
-        PlotPoint(ctx, x, y);
+        int beforeCount = _deltas.Count;
+        var state = (Tool: this, Ctx: ctx, Apply: true);
+        ctx.ForEachSymmetricPoint(x, y, ref state, static (ref (ShadeBrushTool Tool, ToolContext Ctx, bool Apply) s, int px, int py) =>
+        {
+            s.Tool.PlotSingle(s.Ctx, px, py, s.Apply);
+        });
+
+        if (_deltas.Count > beforeCount)
+        {
+            ctx.ActiveLayer.Invalidate();
+        }
     }
 
     /// <inheritdoc/>
@@ -79,19 +94,28 @@ public class ShadeBrushTool : ITool
     {
         ArgumentNullException.ThrowIfNull(ctx);
 
-        if (!_isDrawing)
+        if (!_isDrawing || (x == _lastX && y == _lastY))
         {
             return;
         }
 
-        if (x == _lastX && y == _lastY)
+        int beforeCount = _deltas.Count;
+        var state = (Tool: this, Ctx: ctx, Apply: true);
+        ToolDrawHelper.TraceLine(_lastX, _lastY, x, y, includeStart: false, ref state, static (ref (ShadeBrushTool Tool, ToolContext Ctx, bool Apply) s, int lx, int ly) =>
         {
-            return;
-        }
+            s.Ctx.ForEachSymmetricPoint(lx, ly, ref s, static (ref (ShadeBrushTool Tool, ToolContext Ctx, bool Apply) inner, int px, int py) =>
+            {
+                inner.Tool.PlotSingle(inner.Ctx, px, py, inner.Apply);
+            });
+        });
 
-        DrawLine(ctx, _lastX, _lastY, x, y);
         _lastX = x;
         _lastY = y;
+
+        if (_deltas.Count > beforeCount)
+        {
+            ctx.ActiveLayer.Invalidate();
+        }
     }
 
     /// <inheritdoc/>
@@ -106,15 +130,34 @@ public class ShadeBrushTool : ITool
 
         if (x != _lastX || y != _lastY)
         {
-            DrawLine(ctx, _lastX, _lastY, x, y);
+            var state = (Tool: this, Ctx: ctx, Apply: false);
+            ToolDrawHelper.TraceLine(_lastX, _lastY, x, y, includeStart: false, ref state, static (ref (ShadeBrushTool Tool, ToolContext Ctx, bool Apply) s, int lx, int ly) =>
+            {
+                s.Ctx.ForEachSymmetricPoint(lx, ly, ref s, static (ref (ShadeBrushTool Tool, ToolContext Ctx, bool Apply) inner, int px, int py) =>
+                {
+                    inner.Tool.PlotSingle(inner.Ctx, px, py, inner.Apply);
+                });
+            });
         }
 
-        if (_deltas.Count > 0)
+        ToolDrawHelper.CommitDrawCommand(ctx, _deltas, "Shade Brush Stroke");
+
+        _visited.Clear();
+        _deltas.Clear();
+        _isDrawing = false;
+    }
+
+    /// <inheritdoc/>
+    public void OnCanceled(ToolContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        if (!_isDrawing)
         {
-            var command = new DrawPixelsCommand(ctx.ActiveLayer, _deltas.ToArray(), ctx.Canvas, ctx.Canvas?.CurrentFrameIndex, "Shade Brush Stroke");
-            ctx.History.ExecuteCommand(command);
+            return;
         }
 
+        ToolDrawHelper.RollbackDeltas(ctx.ActiveLayer, _deltas);
         _visited.Clear();
         _deltas.Clear();
         _isDrawing = false;
@@ -138,6 +181,11 @@ public class ShadeBrushTool : ITool
     public static PixelColor ShiftColor(ToolContext ctx, PixelColor current, bool isDarker)
     {
         ArgumentNullException.ThrowIfNull(ctx);
+
+        if (current.A == 0)
+        {
+            return current;
+        }
 
         if (ctx.ActiveColorRamp is { Count: > 0 } ramp)
         {
@@ -235,9 +283,9 @@ public class ShadeBrushTool : ITool
         }
         else
         {
-            if (r == color.R && color.R < 255) r = (byte)(color.R == 0 ? 26 : color.R + 1);
-            if (g == color.G && color.G < 255) g = (byte)(color.G == 0 ? 26 : color.G + 1);
-            if (b == color.B && color.B < 255) b = (byte)(color.B == 0 ? 26 : color.B + 1);
+            if (r == color.R && color.R < 255) r = (byte)(color.R + 1);
+            if (g == color.G && color.G < 255) g = (byte)(color.G + 1);
+            if (b == color.B && color.B < 255) b = (byte)(color.B + 1);
         }
 
         return new PixelColor(r, g, b, color.A);
@@ -245,70 +293,7 @@ public class ShadeBrushTool : ITool
 
     private static float GetLuminance(PixelColor c) => 0.299f * c.R + 0.587f * c.G + 0.114f * c.B;
 
-    private void DrawLine(ToolContext ctx, int x0, int y0, int x1, int y1)
-    {
-        int dx = Math.Abs(x1 - x0);
-        int sx = x0 < x1 ? 1 : -1;
-        int dy = -Math.Abs(y1 - y0);
-        int sy = y0 < y1 ? 1 : -1;
-        int err = dx + dy;
-
-        while (true)
-        {
-            PlotPoint(ctx, x0, y0);
-
-            if (x0 == x1 && y0 == y1)
-            {
-                break;
-            }
-
-            int e2 = 2 * err;
-            if (e2 >= dy)
-            {
-                err += dy;
-                x0 += sx;
-            }
-
-            if (e2 <= dx)
-            {
-                err += dx;
-                y0 += sy;
-            }
-        }
-    }
-
-    private void PlotPoint(ToolContext ctx, int x, int y)
-    {
-        PlotSingle(ctx, x, y);
-
-        if (!ctx.SymmetryX && !ctx.SymmetryY)
-        {
-            return;
-        }
-
-        int sx = ctx.SymmetryX ? ctx.GetSymmetricX(x) : x;
-        int sy = ctx.SymmetryY ? ctx.GetSymmetricY(y) : y;
-
-        bool validSx = ctx.SymmetryX && sx >= 0 && sx < ctx.Canvas.Width && sx != x;
-        bool validSy = ctx.SymmetryY && sy >= 0 && sy < ctx.Canvas.Height && sy != y;
-
-        if (validSx)
-        {
-            PlotSingle(ctx, sx, y);
-        }
-
-        if (validSy)
-        {
-            PlotSingle(ctx, x, sy);
-        }
-
-        if (validSx && validSy)
-        {
-            PlotSingle(ctx, sx, sy);
-        }
-    }
-
-    private void PlotSingle(ToolContext ctx, int px, int py)
+    private void PlotSingle(ToolContext ctx, int px, int py, bool applyToLayer)
     {
         if ((uint)px >= (uint)ctx.Canvas.Width || (uint)py >= (uint)ctx.Canvas.Height)
         {
@@ -324,7 +309,7 @@ public class ShadeBrushTool : ITool
         if (_visited.Add(index))
         {
             var oldColor = ctx.ActiveLayer.GetPixel(px, py);
-            if (ctx.ActiveLayer.IsAlphaLocked && oldColor.A == 0)
+            if (oldColor.A == 0)
             {
                 return;
             }
@@ -333,7 +318,10 @@ public class ShadeBrushTool : ITool
             if (oldColor != newColor)
             {
                 _deltas.Add(new PixelDelta(px, py, oldColor, newColor));
-                ctx.ActiveLayer.SetPixel(px, py, newColor);
+                if (applyToLayer)
+                {
+                    ctx.ActiveLayer.SetPixelRaw(px, py, newColor);
+                }
             }
         }
     }

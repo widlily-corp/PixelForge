@@ -22,32 +22,56 @@ public class EraserTool : ITool
     {
         ArgumentNullException.ThrowIfNull(ctx);
 
+        if (_isErasing)
+        {
+            OnCanceled(ctx);
+        }
+
         _visited.Clear();
         _deltas.Clear();
         _isErasing = true;
         _lastX = x;
         _lastY = y;
 
-        ErasePoint(ctx, x, y);
+        int beforeCount = _deltas.Count;
+        var state = (Tool: this, Ctx: ctx, Apply: true);
+        ctx.ForEachSymmetricPoint(x, y, ref state, static (ref (EraserTool Tool, ToolContext Ctx, bool Apply) s, int px, int py) =>
+        {
+            ToolDrawHelper.TryPlotSingle(s.Ctx, px, py, s.Tool._visited, s.Tool._deltas, PixelColor.Transparent, s.Apply);
+        });
+
+        if (_deltas.Count > beforeCount)
+        {
+            ctx.ActiveLayer.Invalidate();
+        }
     }
 
     public void OnPointerMove(ToolContext ctx, int x, int y)
     {
         ArgumentNullException.ThrowIfNull(ctx);
 
-        if (!_isErasing)
+        if (!_isErasing || (x == _lastX && y == _lastY))
         {
             return;
         }
 
-        if (x == _lastX && y == _lastY)
+        int beforeCount = _deltas.Count;
+        var state = (Tool: this, Ctx: ctx, Apply: true);
+        ToolDrawHelper.TraceLine(_lastX, _lastY, x, y, includeStart: false, ref state, static (ref (EraserTool Tool, ToolContext Ctx, bool Apply) s, int lx, int ly) =>
         {
-            return;
-        }
+            s.Ctx.ForEachSymmetricPoint(lx, ly, ref s, static (ref (EraserTool Tool, ToolContext Ctx, bool Apply) inner, int px, int py) =>
+            {
+                ToolDrawHelper.TryPlotSingle(inner.Ctx, px, py, inner.Tool._visited, inner.Tool._deltas, PixelColor.Transparent, inner.Apply);
+            });
+        });
 
-        EraseLine(ctx, _lastX, _lastY, x, y);
         _lastX = x;
         _lastY = y;
+
+        if (_deltas.Count > beforeCount)
+        {
+            ctx.ActiveLayer.Invalidate();
+        }
     }
 
     public void OnPointerUp(ToolContext ctx, int x, int y)
@@ -61,15 +85,33 @@ public class EraserTool : ITool
 
         if (x != _lastX || y != _lastY)
         {
-            EraseLine(ctx, _lastX, _lastY, x, y);
+            var state = (Tool: this, Ctx: ctx, Apply: ctx.History == null);
+            ToolDrawHelper.TraceLine(_lastX, _lastY, x, y, includeStart: false, ref state, static (ref (EraserTool Tool, ToolContext Ctx, bool Apply) s, int lx, int ly) =>
+            {
+                s.Ctx.ForEachSymmetricPoint(lx, ly, ref s, static (ref (EraserTool Tool, ToolContext Ctx, bool Apply) inner, int px, int py) =>
+                {
+                    ToolDrawHelper.TryPlotSingle(inner.Ctx, px, py, inner.Tool._visited, inner.Tool._deltas, PixelColor.Transparent, inner.Apply);
+                });
+            });
         }
 
-        if (_deltas.Count > 0)
+        ToolDrawHelper.CommitDrawCommand(ctx, _deltas, "Erase Pixels");
+
+        _visited.Clear();
+        _deltas.Clear();
+        _isErasing = false;
+    }
+
+    public void OnCanceled(ToolContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        if (!_isErasing)
         {
-            var command = new DrawPixelsCommand(ctx.ActiveLayer, _deltas.ToArray(), ctx.Canvas, ctx.Canvas?.CurrentFrameIndex, "Erase Pixels");
-            ctx.History.ExecuteCommand(command);
+            return;
         }
 
+        ToolDrawHelper.RollbackDeltas(ctx.ActiveLayer, _deltas);
         _visited.Clear();
         _deltas.Clear();
         _isErasing = false;
@@ -78,97 +120,5 @@ public class EraserTool : ITool
     public IReadOnlyList<(int X, int Y, PixelColor Color)> GetPreviewPixels(ToolContext ctx)
     {
         return Array.Empty<(int X, int Y, PixelColor Color)>();
-    }
-
-    private void EraseLine(ToolContext ctx, int x0, int y0, int x1, int y1)
-    {
-        int dx = Math.Abs(x1 - x0);
-        int sx = x0 < x1 ? 1 : -1;
-        int dy = -Math.Abs(y1 - y0);
-        int sy = y0 < y1 ? 1 : -1;
-        int err = dx + dy;
-
-        while (true)
-        {
-            ErasePoint(ctx, x0, y0);
-
-            if (x0 == x1 && y0 == y1)
-            {
-                break;
-            }
-
-            int e2 = 2 * err;
-            if (e2 >= dy)
-            {
-                err += dy;
-                x0 += sx;
-            }
-
-            if (e2 <= dx)
-            {
-                err += dx;
-                y0 += sy;
-            }
-        }
-    }
-
-    private void ErasePoint(ToolContext ctx, int x, int y)
-    {
-        EraseSingle(ctx, x, y);
-
-        if (!ctx.SymmetryX && !ctx.SymmetryY)
-        {
-            return;
-        }
-
-        int sx = ctx.SymmetryX ? ctx.GetSymmetricX(x) : x;
-        int sy = ctx.SymmetryY ? ctx.GetSymmetricY(y) : y;
-
-        bool validSx = ctx.SymmetryX && sx >= 0 && sx < ctx.Canvas.Width && sx != x;
-        bool validSy = ctx.SymmetryY && sy >= 0 && sy < ctx.Canvas.Height && sy != y;
-
-        if (validSx)
-        {
-            EraseSingle(ctx, sx, y);
-        }
-
-        if (validSy)
-        {
-            EraseSingle(ctx, x, sy);
-        }
-
-        if (validSx && validSy)
-        {
-            EraseSingle(ctx, sx, sy);
-        }
-    }
-
-    private void EraseSingle(ToolContext ctx, int px, int py)
-    {
-        if ((uint)px >= (uint)ctx.Canvas.Width || (uint)py >= (uint)ctx.Canvas.Height)
-        {
-            return;
-        }
-
-        if (ctx.Selection.IsActive && !ctx.Selection.Contains(px, py))
-        {
-            return;
-        }
-
-        int index = py * ctx.Canvas.Width + px;
-        if (_visited.Add(index))
-        {
-            var oldColor = ctx.ActiveLayer.GetPixel(px, py);
-            if (ctx.ActiveLayer.IsAlphaLocked && oldColor.A == 0)
-            {
-                return;
-            }
-
-            if (oldColor != PixelColor.Transparent)
-            {
-                _deltas.Add(new PixelDelta(px, py, oldColor, PixelColor.Transparent));
-                ctx.ActiveLayer.SetPixel(px, py, PixelColor.Transparent);
-            }
-        }
     }
 }

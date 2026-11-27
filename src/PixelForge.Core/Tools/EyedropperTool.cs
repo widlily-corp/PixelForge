@@ -39,6 +39,12 @@ public class EyedropperTool : ITool
         }
     }
 
+    public void OnCanceled(ToolContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+        _isSampling = false;
+    }
+
     public IReadOnlyList<(int X, int Y, PixelColor Color)> GetPreviewPixels(ToolContext ctx)
     {
         return Array.Empty<(int X, int Y, PixelColor Color)>();

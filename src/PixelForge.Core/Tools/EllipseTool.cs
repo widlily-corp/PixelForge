@@ -17,6 +17,7 @@ public class EllipseTool : ITool
     private readonly HashSet<int> _previewVisited = new();
     private readonly List<PixelDelta> _deltas = new();
     private readonly HashSet<int> _drawVisited = new();
+    private readonly Dictionary<int, (int MinX, int MaxX)> _rowExtents = new();
 
     public string Name => "Ellipse";
     public string Shortcut => "C";
@@ -76,17 +77,26 @@ public class EllipseTool : ITool
 
         DrawEllipsePoints(ctx, _startX, _startY, _currentX, _currentY, IsFilled, isPreview: false);
 
-        if (_deltas.Count > 0)
-        {
-            var command = new DrawPixelsCommand(ctx.ActiveLayer, _deltas.ToArray(), ctx.Canvas, ctx.Canvas?.CurrentFrameIndex, IsFilled ? "Draw Filled Ellipse" : "Draw Ellipse Outline");
-            ctx.History.ExecuteCommand(command);
-        }
+        ToolDrawHelper.CommitDrawCommand(ctx, _deltas, IsFilled ? "Draw Filled Ellipse" : "Draw Ellipse Outline");
 
         _isDragging = false;
         _previewPixels.Clear();
         _previewVisited.Clear();
         _deltas.Clear();
         _drawVisited.Clear();
+        _rowExtents.Clear();
+    }
+
+    public void OnCanceled(ToolContext ctx)
+    {
+        ArgumentNullException.ThrowIfNull(ctx);
+
+        _isDragging = false;
+        _previewPixels.Clear();
+        _previewVisited.Clear();
+        _deltas.Clear();
+        _drawVisited.Clear();
+        _rowExtents.Clear();
     }
 
     public IReadOnlyList<(int X, int Y, PixelColor Color)> GetPreviewPixels(ToolContext ctx)
@@ -102,90 +112,42 @@ public class EllipseTool : ITool
         DrawEllipsePoints(ctx, _startX, _startY, _currentX, _currentY, IsFilled, isPreview: true);
     }
 
-    private void DrawEllipsePoints(ToolContext ctx, int x0, int y0, int x1, int y1, bool isFilled, bool isPreview)
+    private void PlotPoint(ToolContext ctx, int x, int y, bool isPreview)
     {
-        GenerateEllipsePoints(x0, y0, x1, y1, isFilled, (ex, ey) =>
+        var state = (Tool: this, Ctx: ctx, IsPreview: isPreview);
+        ctx.ForEachSymmetricPoint(x, y, ref state, static (ref (EllipseTool Tool, ToolContext Ctx, bool IsPreview) s, int px, int py) =>
         {
-            PlotPoint(ctx, ex, ey, isPreview);
+            if (s.IsPreview)
+            {
+                ToolDrawHelper.TryAddPreviewPixel(s.Ctx, px, py, s.Tool._previewVisited, s.Tool._previewPixels, s.Ctx.PrimaryColor);
+            }
+            else
+            {
+                ToolDrawHelper.TryPlotSingle(s.Ctx, px, py, s.Tool._drawVisited, s.Tool._deltas, s.Ctx.PrimaryColor, applyToLayer: false);
+            }
         });
     }
 
-    private void PlotPoint(ToolContext ctx, int x, int y, bool isPreview)
+    private void RecordOrPlot(ToolContext ctx, int px, int py, bool isFilled, bool isPreview)
     {
-        PlotSingle(ctx, x, y, isPreview);
-
-        if (!ctx.SymmetryX && !ctx.SymmetryY)
+        if (isFilled)
         {
-            return;
-        }
-
-        int sx = ctx.SymmetryX ? ctx.GetSymmetricX(x) : x;
-        int sy = ctx.SymmetryY ? ctx.GetSymmetricY(y) : y;
-
-        bool validSx = ctx.SymmetryX && sx >= 0 && sx < ctx.Canvas.Width && sx != x;
-        bool validSy = ctx.SymmetryY && sy >= 0 && sy < ctx.Canvas.Height && sy != y;
-
-        if (validSx)
-        {
-            PlotSingle(ctx, sx, y, isPreview);
-        }
-
-        if (validSy)
-        {
-            PlotSingle(ctx, x, sy, isPreview);
-        }
-
-        if (validSx && validSy)
-        {
-            PlotSingle(ctx, sx, sy, isPreview);
-        }
-    }
-
-    private void PlotSingle(ToolContext ctx, int px, int py, bool isPreview)
-    {
-        if ((uint)px >= (uint)ctx.Canvas.Width || (uint)py >= (uint)ctx.Canvas.Height)
-        {
-            return;
-        }
-
-        if (ctx.Selection.IsActive && !ctx.Selection.Contains(px, py))
-        {
-            return;
-        }
-
-        int index = py * ctx.Canvas.Width + px;
-        if (isPreview)
-        {
-            if (_previewVisited.Add(index))
+            if (_rowExtents.TryGetValue(py, out var extent))
             {
-                if (ctx.ActiveLayer.IsAlphaLocked && ctx.ActiveLayer.GetPixel(px, py).A == 0)
-                {
-                    return;
-                }
-
-                _previewPixels.Add((px, py, ctx.PrimaryColor));
+                _rowExtents[py] = (Math.Min(extent.MinX, px), Math.Max(extent.MaxX, px));
+            }
+            else
+            {
+                _rowExtents[py] = (px, px);
             }
         }
         else
         {
-            if (_drawVisited.Add(index))
-            {
-                var oldColor = ctx.ActiveLayer.GetPixel(px, py);
-                if (ctx.ActiveLayer.IsAlphaLocked && oldColor.A == 0)
-                {
-                    return;
-                }
-
-                if (oldColor != ctx.PrimaryColor)
-                {
-                    _deltas.Add(new PixelDelta(px, py, oldColor, ctx.PrimaryColor));
-                    ctx.ActiveLayer.SetPixel(px, py, ctx.PrimaryColor);
-                }
-            }
+            PlotPoint(ctx, px, py, isPreview);
         }
     }
 
-    private static void GenerateEllipsePoints(int x0, int y0, int x1, int y1, bool isFilled, Action<int, int> plot)
+    private void DrawEllipsePoints(ToolContext ctx, int x0, int y0, int x1, int y1, bool isFilled, bool isPreview)
     {
         int minX = Math.Min(x0, x1);
         int maxX = Math.Max(x0, x1);
@@ -196,7 +158,7 @@ public class EllipseTool : ITool
         {
             for (int y = minY; y <= maxY; y++)
             {
-                plot(minX, y);
+                PlotPoint(ctx, minX, y, isPreview);
             }
             return;
         }
@@ -205,26 +167,12 @@ public class EllipseTool : ITool
         {
             for (int x = minX; x <= maxX; x++)
             {
-                plot(x, minY);
+                PlotPoint(ctx, x, minY, isPreview);
             }
             return;
         }
 
-        var outlinePoints = new HashSet<(int X, int Y)>();
-        var rowExtents = new Dictionary<int, (int MinX, int MaxX)>();
-
-        void AddPoint(int px, int py)
-        {
-            outlinePoints.Add((px, py));
-            if (rowExtents.TryGetValue(py, out var extent))
-            {
-                rowExtents[py] = (Math.Min(extent.MinX, px), Math.Max(extent.MaxX, px));
-            }
-            else
-            {
-                rowExtents[py] = (px, px);
-            }
-        }
+        _rowExtents.Clear();
 
         // Alois Zingl Midpoint Ellipse Algorithm
         long a = Math.Abs(maxX - minX);
@@ -245,10 +193,10 @@ public class EllipseTool : ITool
 
         do
         {
-            AddPoint(curX1, curY0);
-            AddPoint(curX0, curY0);
-            AddPoint(curX0, curY1);
-            AddPoint(curX1, curY1);
+            RecordOrPlot(ctx, curX1, curY0, isFilled, isPreview);
+            RecordOrPlot(ctx, curX0, curY0, isFilled, isPreview);
+            RecordOrPlot(ctx, curX0, curY1, isFilled, isPreview);
+            RecordOrPlot(ctx, curX1, curY1, isFilled, isPreview);
 
             e2 = 2 * err;
             if (e2 <= dy)
@@ -268,27 +216,20 @@ public class EllipseTool : ITool
 
         while (curY0 - curY1 <= b)
         {
-            AddPoint(curX0 - 1, curY0);
-            AddPoint(curX1 + 1, curY0++);
-            AddPoint(curX0 - 1, curY1);
-            AddPoint(curX1 + 1, curY1--);
+            RecordOrPlot(ctx, curX0 - 1, curY0, isFilled, isPreview);
+            RecordOrPlot(ctx, curX1 + 1, curY0++, isFilled, isPreview);
+            RecordOrPlot(ctx, curX0 - 1, curY1, isFilled, isPreview);
+            RecordOrPlot(ctx, curX1 + 1, curY1--, isFilled, isPreview);
         }
 
         if (isFilled)
         {
-            foreach (var (rowY, (rowMinX, rowMaxX)) in rowExtents)
+            foreach (var (rowY, (rowMinX, rowMaxX)) in _rowExtents)
             {
                 for (int px = rowMinX; px <= rowMaxX; px++)
                 {
-                    plot(px, rowY);
+                    PlotPoint(ctx, px, rowY, isPreview);
                 }
-            }
-        }
-        else
-        {
-            foreach (var (px, py) in outlinePoints)
-            {
-                plot(px, py);
             }
         }
     }
