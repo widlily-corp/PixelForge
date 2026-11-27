@@ -439,7 +439,7 @@ public partial class TimelineViewModel : ViewModelBase, IDisposable
         }
     }
 
-    public void Dispose()
+    protected override void Dispose(bool disposing)
     {
         if (_disposed)
         {
@@ -447,23 +447,26 @@ public partial class TimelineViewModel : ViewModelBase, IDisposable
         }
 
         _disposed = true;
-        LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
-
-        if (_playbackService is INotifyPropertyChanged obs)
+        if (disposing)
         {
-            obs.PropertyChanged -= OnPlaybackServicePropertyChanged;
+            LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
+
+            if (_playbackService is INotifyPropertyChanged obs)
+            {
+                obs.PropertyChanged -= OnPlaybackServicePropertyChanged;
+            }
+
+            UnsubscribeFromCanvas();
+
+            if (_previewWindow != null)
+            {
+                var win = _previewWindow;
+                _previewWindow = null;
+                win.Closed -= OnPreviewWindowClosed;
+                win.Close();
+            }
         }
 
-        UnsubscribeFromCanvas();
-
-        if (_previewWindow != null)
-        {
-            var win = _previewWindow;
-            _previewWindow = null;
-            win.Closed -= OnPreviewWindowClosed;
-            win.Close();
-        }
-
-        GC.SuppressFinalize(this);
+        base.Dispose(disposing);
     }
 }

@@ -132,7 +132,7 @@ public partial class PaletteViewModel : ViewModelBase, IDisposable
         }
     }
 
-    public void Dispose()
+    protected override void Dispose(bool disposing)
     {
         if (_disposed)
         {
@@ -140,7 +140,11 @@ public partial class PaletteViewModel : ViewModelBase, IDisposable
         }
 
         _disposed = true;
-        StatusRequested = null;
-        GC.SuppressFinalize(this);
+        if (disposing)
+        {
+            StatusRequested = null;
+        }
+
+        base.Dispose(disposing);
     }
 }

@@ -405,7 +405,7 @@ public partial class AnimationPreviewViewModel : ViewModelBase, IDisposable
         }
     }
 
-    public void Dispose()
+    protected override void Dispose(bool disposing)
     {
         if (_disposed)
         {
@@ -413,19 +413,22 @@ public partial class AnimationPreviewViewModel : ViewModelBase, IDisposable
         }
 
         _disposed = true;
-        IsPlaying = false;
-        _ticker.Stop();
-        _ticker.Tick -= OnTickerTick;
-
-        UnhookCanvasEvents(_canvas);
-        _canvas = null;
-
-        if (_canvasViewModel != null)
+        if (disposing)
         {
-            _canvasViewModel.PropertyChanged -= OnCanvasViewModelPropertyChanged;
-            _canvasViewModel = null;
+            IsPlaying = false;
+            _ticker.Stop();
+            _ticker.Tick -= OnTickerTick;
+
+            UnhookCanvasEvents(_canvas);
+            _canvas = null;
+
+            if (_canvasViewModel != null)
+            {
+                _canvasViewModel.PropertyChanged -= OnCanvasViewModelPropertyChanged;
+                _canvasViewModel = null;
+            }
         }
 
-        GC.SuppressFinalize(this);
+        base.Dispose(disposing);
     }
 }
