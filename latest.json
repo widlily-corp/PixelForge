@@ -1,9 +1,9 @@
 {
-    "version":  "0.3.3",
-    "releaseNotes":  "PixelForge v0.3.3: Direct raster image editing (PNG/JPG/BMP/WEBP) with smart \u003e512px scale dialog, smart Ctrl+S overwrite/save-as-.pxproj guard, Import Image as Layer \u0026 Convert Reference to Layer with atomic Undo, OS clipboard image paste (Ctrl+V), and Windows Open With integration.",
-    "downloadUrl":  "https://github.com/widlily-corp/PixelForge/releases/download/v0.3.3/PixelForge_0.3.3_x64-setup.exe",
-    "sha256":  "",
-    "installerSizeMb":  35.87,
-    "releaseDate":  "2026-11-28T05:53:19Z",
-    "pub_date":  "2026-11-28T05:53:19Z"
+  "version": "0.3.3",
+  "releaseNotes": "# Release Notes - PixelForge Windows v0.3.3\r\n\r\nDirect raster image editing (PNG/JPG/BMP/WEBP) with smart >512px scale dialog, smart Ctrl+S overwrite/save-as-.pxproj guard, Import Image as Layer & Convert Reference to Layer with atomic Undo, OS clipboard image paste (Ctrl+V), and Windows Open With integration.",
+  "downloadUrl": "https://github.com/widlily-corp/PixelForge/releases/download/v0.3.3/PixelForge_0.3.3_x64-setup.exe",
+  "sha256": "cfe67cd29d318ff6a694a35cd0620e48350fccd75ea793dd122d678d347892ff",
+  "installerSizeMb": 35.93,
+  "releaseDate": "2026-11-28T05:55:42Z",
+  "pub_date": "2026-11-28T05:55:42Z"
 }
