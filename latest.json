@@ -1,9 +1,9 @@
 {
-    "version":  "0.3.2",
-    "releaseNotes":  "PixelForge v0.3.2: Hotfix release: fix startup PlatformNotSupportedException from premature Dispatcher.UIThread init in AppLogger and fix TimelineControl DataTemplate binding resolution crash on MainWindow.Show (930 tests passing).",
-    "downloadUrl":  "https://github.com/widlily-corp/PixelForge/releases/download/v0.3.2/PixelForge_0.3.2_x64-setup.exe",
-    "sha256":  "3cdb5cd4efe491f49d9abaca5c5c8ffd57e14a075f2c2cc3c25cb108fd691859",
-    "installerSizeMb":  35.8,
-    "releaseDate":  "2026-11-28T05:35:16Z",
-    "pub_date":  "2026-11-28T05:35:16Z"
+  "version": "0.3.2",
+  "releaseNotes": "# Release Notes - PixelForge Windows v0.3.2\r\n\r\nHotfix release: fix startup PlatformNotSupportedException from premature Dispatcher.UIThread init in AppLogger and fix TimelineControl DataTemplate binding resolution crash on MainWindow.Show (930 tests passing).",
+  "downloadUrl": "https://github.com/widlily-corp/PixelForge/releases/download/v0.3.2/PixelForge_0.3.2_x64-setup.exe",
+  "sha256": "076d8403dd19600134ee81783b4c6fe78d5f8496c0ea163c207da387ec219c00",
+  "installerSizeMb": 35.87,
+  "releaseDate": "2026-11-28T05:37:32Z",
+  "pub_date": "2026-11-28T05:37:32Z"
 }
