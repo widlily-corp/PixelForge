@@ -12,6 +12,7 @@ jobs:
   publish-release:
     name: Build & Publish Release
     runs-on: windows-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -29,7 +30,7 @@ jobs:
         run: dotnet build PixelForge.sln -c Release --no-restore /warnaserror
 
       - name: Run Unit Tests
-        run: dotnet test PixelForge.sln -c Release --no-build --verbosity minimal
+        run: dotnet test PixelForge.sln -c Release --no-build --blame-hang-timeout 30s --verbosity normal
 
       - name: Package Inno Setup Installer & Clean Notes
         id: prep_release

@@ -9,6 +9,13 @@ public class CrashReportServiceTests : IDisposable
 {
     private readonly string _testCrashDir;
 
+    private CrashReportService CreateTestService() =>
+        new(_testCrashDir, dumpPath =>
+        {
+            File.WriteAllBytes(dumpPath, [0x4D, 0x44, 0x4D, 0x50]);
+            return true;
+        });
+
     public CrashReportServiceTests()
     {
         _testCrashDir = Path.Combine(Path.GetTempPath(), $"PixelForge_CrashTests_{Guid.NewGuid():N}");
@@ -45,7 +52,7 @@ public class CrashReportServiceTests : IDisposable
     public void CaptureCrash_WithException_ShouldCreateJsonReportAndDump()
     {
         // Arrange
-        var service = new CrashReportService(_testCrashDir);
+        var service = CreateTestService();
         var testException = new InvalidOperationException("Simulation failure for unit test", new ArgumentNullException("param"));
 
         // Act
@@ -79,7 +86,7 @@ public class CrashReportServiceTests : IDisposable
     public void GetCrashReports_ShouldReturnAllSavedReportsOrderedByDate()
     {
         // Arrange
-        var service = new CrashReportService(_testCrashDir);
+        var service = CreateTestService();
         var ex1 = new Exception("Error 1");
         var ex2 = new Exception("Error 2");
 
@@ -101,7 +108,7 @@ public class CrashReportServiceTests : IDisposable
     public void PruneOldReports_ShouldLimitTotalStoredFiles()
     {
         // Arrange
-        var service = new CrashReportService(_testCrashDir);
+        var service = CreateTestService();
 
         for (int i = 0; i < 6; i++)
         {
@@ -122,7 +129,7 @@ public class CrashReportServiceTests : IDisposable
     public void PruneOldReports_PrunesByDumpAndJsonPairs()
     {
         // Arrange
-        var service = new CrashReportService(_testCrashDir);
+        var service = CreateTestService();
         var baseTime = DateTime.UtcNow.AddMinutes(-10);
 
         for (int i = 0; i < 4; i++)
@@ -160,7 +167,7 @@ public class CrashReportServiceTests : IDisposable
     public void GetCrashReports_WithCorruptJsonFile_SkipsCorruptAndReturnsValidReports()
     {
         // Arrange
-        var service = new CrashReportService(_testCrashDir);
+        var service = CreateTestService();
         service.CaptureCrash(new InvalidOperationException("Valid crash"), "UnitTest");
         File.WriteAllText(Path.Combine(_testCrashDir, "crash_corrupt.json"), "{ not-valid-json");
 

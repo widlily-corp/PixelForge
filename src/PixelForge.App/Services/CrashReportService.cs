@@ -18,6 +18,7 @@ public class CrashReportService : ICrashReportService
 
     private readonly object _syncRoot = new();
     private readonly string _crashDirectory;
+    private readonly Func<string, bool>? _nativeDumpWriter;
 
     public string CrashDirectory => _crashDirectory;
 
@@ -62,7 +63,13 @@ public class CrashReportService : ICrashReportService
     #endregion
 
     public CrashReportService(string? customCrashDirectory = null)
+        : this(customCrashDirectory, null)
     {
+    }
+
+    internal CrashReportService(string? customCrashDirectory, Func<string, bool>? nativeDumpWriter)
+    {
+        _nativeDumpWriter = nativeDumpWriter;
         if (!string.IsNullOrWhiteSpace(customCrashDirectory))
         {
             _crashDirectory = customCrashDirectory;
@@ -95,7 +102,11 @@ public class CrashReportService : ICrashReportService
 
             // 1. Generate Native MiniDump outside _syncRoot (MiniDumpWriteDump suspends threads; locking here can deadlock)
             bool dumpSucceeded = false;
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            if (_nativeDumpWriter != null)
+            {
+                dumpSucceeded = _nativeDumpWriter(dumpPath);
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
                 dumpSucceeded = WriteNativeMiniDump(dumpPath);
             }

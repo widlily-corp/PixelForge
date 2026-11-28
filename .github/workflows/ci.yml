@@ -14,6 +14,7 @@ jobs:
   build-and-test:
     name: Build & Test
     runs-on: windows-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -31,4 +32,4 @@ jobs:
         run: dotnet build PixelForge.sln -c Release --no-restore /warnaserror
 
       - name: Run Unit Tests
-        run: dotnet test PixelForge.sln -c Release --no-build --verbosity normal
+        run: dotnet test PixelForge.sln -c Release --no-build --blame-hang-timeout 30s --verbosity normal
