@@ -1,9 +1,9 @@
 {
-  "version": "0.3.2",
-  "releaseNotes": "# Release Notes - PixelForge Windows v0.3.2\r\n\r\nHotfix release: fix startup PlatformNotSupportedException from premature Dispatcher.UIThread init in AppLogger and fix TimelineControl DataTemplate binding resolution crash on MainWindow.Show (930 tests passing).",
-  "downloadUrl": "https://github.com/widlily-corp/PixelForge/releases/download/v0.3.2/PixelForge_0.3.2_x64-setup.exe",
-  "sha256": "076d8403dd19600134ee81783b4c6fe78d5f8496c0ea163c207da387ec219c00",
-  "installerSizeMb": 35.87,
-  "releaseDate": "2026-11-28T05:37:32Z",
-  "pub_date": "2026-11-28T05:37:32Z"
+    "version":  "0.3.3",
+    "releaseNotes":  "PixelForge v0.3.3: Direct raster image editing (PNG/JPG/BMP/WEBP) with smart \u003e512px scale dialog, smart Ctrl+S overwrite/save-as-.pxproj guard, Import Image as Layer \u0026 Convert Reference to Layer with atomic Undo, OS clipboard image paste (Ctrl+V), and Windows Open With integration.",
+    "downloadUrl":  "https://github.com/widlily-corp/PixelForge/releases/download/v0.3.3/PixelForge_0.3.3_x64-setup.exe",
+    "sha256":  "",
+    "installerSizeMb":  35.87,
+    "releaseDate":  "2026-11-28T05:53:19Z",
+    "pub_date":  "2026-11-28T05:53:19Z"
 }
