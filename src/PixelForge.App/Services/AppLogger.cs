@@ -72,19 +72,11 @@ public static class AppLogger
                 // Write session startup banner
                 LogBanner();
 
-                // Wire global unhandled exception hooks
+                // Wire global unhandled exception hooks (Dispatcher.UIThread is attached later in
+                // AttachUiThreadExceptionHandler() after Avalonia platform initialization so we never
+                // force-create Dispatcher.UIThread before UsePlatformDetect() registers IDispatcherImpl).
                 AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
                 TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
-
-                try
-                {
-                    Dispatcher.UIThread.UnhandledException += OnDispatcherUnhandledException;
-                    _uiDispatcherHooked = true;
-                }
-                catch (Exception ex)
-                {
-                    LogWarn("AppLogger", $"Could not hook Dispatcher.UIThread.UnhandledException during Initialize: {ex.Message}");
-                }
 
                 // Wire Trace listener for Avalonia internal diagnostics
                 _traceListener = new DebugLogTraceListener();

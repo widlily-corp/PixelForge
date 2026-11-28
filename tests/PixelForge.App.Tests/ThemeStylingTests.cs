@@ -425,4 +425,21 @@ public class ThemeStylingTests
         eventFired.Should().BeTrue();
         lastState.Should().BeFalse();
     }
+
+    [Fact]
+    public void AllViews_ShouldNotContainFragileParentTypeCastsInBindings()
+    {
+        string viewsDir = GetSourcePath(Path.Combine("src", "PixelForge.App", "Views"));
+        var axamlFiles = Directory.GetFiles(viewsDir, "*.axaml", SearchOption.AllDirectories);
+        axamlFiles.Should().NotBeEmpty();
+
+        foreach (var file in axamlFiles)
+        {
+            string content = File.ReadAllText(file);
+            content.Should().NotContain("$parent[",
+                $"fragile $parent[...] cast bindings in '{Path.GetFileName(file)}' can fail runtime XamlTypeResolver resolution");
+            content.Should().NotMatchRegex(@"\(\(vm:[A-Za-z0-9_]+\)",
+                $"inline ((vm:...) cast bindings in '{Path.GetFileName(file)}' can fail runtime XamlTypeResolver resolution");
+        }
+    }
 }

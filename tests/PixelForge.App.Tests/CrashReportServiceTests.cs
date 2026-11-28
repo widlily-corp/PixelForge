@@ -177,4 +177,25 @@ public class CrashReportServiceTests : IDisposable
         // Assert
         reports.Should().ContainSingle(r => r.Message == "Valid crash");
     }
+
+    [Fact]
+    public void AppLogger_Initialize_DoesNotHookUiDispatcherBeforeFrameworkInit()
+    {
+        var hookedField = typeof(AppLogger).GetField(
+            "_uiDispatcherHooked",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        hookedField.Should().NotBeNull();
+
+        AppLogger.Shutdown();
+        try
+        {
+            AppLogger.Initialize();
+            bool hooked = (bool)hookedField!.GetValue(null)!;
+            hooked.Should().BeFalse("AppLogger.Initialize runs before AppBuilder.UsePlatformDetect() and must not touch Dispatcher.UIThread");
+        }
+        finally
+        {
+            AppLogger.Shutdown();
+        }
+    }
 }

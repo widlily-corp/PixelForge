@@ -7,6 +7,7 @@
              xmlns:models="using:PixelForge.Core.Models"
              mc:Ignorable="d" d:DesignWidth="800" d:DesignHeight="180"
              x:Class="PixelForge.App.Views.TimelineControl"
+             x:Name="TimelineRoot"
              x:DataType="vm:TimelineViewModel"
              Background="{DynamicResource SurfacePanelBrush}">
 
@@ -222,7 +223,7 @@
                                         <TextBlock.Text>
                                             <MultiBinding Converter="{x:Static views:TimelineControl.FrameLabelConverter}">
                                                 <Binding Path="FrameNumber" />
-                                                <Binding Path="$parent[UserControl].((vm:TimelineViewModel)DataContext).Loc[Timeline_FrameLabel]" />
+                                                <Binding Path="#TimelineRoot.DataContext.Loc[Timeline_FrameLabel]" />
                                             </MultiBinding>
                                         </TextBlock.Text>
                                     </TextBlock>
