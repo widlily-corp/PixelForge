@@ -11,9 +11,14 @@ public interface IFileDialogService
     Task<string?> ShowOpenProjectDialogAsync();
 
     /// <summary>
-    /// Shows the file open dialog for reference images (PNG, JPEG, BMP, WEBP).
+    /// Shows the file open dialog for images (PNG, JPEG, BMP, WEBP).
     /// </summary>
     Task<string?> ShowOpenImageDialogAsync();
+
+    /// <summary>
+    /// Shows the file open dialog for images (PNG, JPEG, BMP, WEBP) with a custom localized title.
+    /// </summary>
+    Task<string?> ShowOpenImageDialogAsync(string? title) => ShowOpenImageDialogAsync();
 
     /// <summary>
     /// Shows the file save dialog for saving .pxproj projects.

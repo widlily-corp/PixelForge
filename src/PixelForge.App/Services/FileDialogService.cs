@@ -74,7 +74,10 @@ public class FileDialogService : IFileDialogService
         return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
 
-    public async Task<string?> ShowOpenImageDialogAsync()
+    public Task<string?> ShowOpenImageDialogAsync()
+        => ShowOpenImageDialogAsync(null);
+
+    public async Task<string?> ShowOpenImageDialogAsync(string? title)
     {
         var storage = GetStorageProvider();
         if (storage == null)
@@ -82,9 +85,13 @@ public class FileDialogService : IFileDialogService
             return null;
         }
 
+        string effectiveTitle = string.IsNullOrWhiteSpace(title)
+            ? GetLocalizedTitle("Dialog_OpenImage", "Open Reference Image")
+            : title;
+
         var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = GetLocalizedTitle("Dialog_OpenImage", "Open Reference Image"),
+            Title = effectiveTitle,
             AllowMultiple = false,
             FileTypeFilter = new[] { ImageFilesType, FilePickerFileTypes.ImageAll, FilePickerFileTypes.All }
         }).ConfigureAwait(false);

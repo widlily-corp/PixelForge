@@ -155,6 +155,7 @@ public class AppBootstrapper
     {
         services.AddSingleton<IProjectService, ProjectService>();
         services.AddSingleton<IExportService, ExportService>();
+        services.AddSingleton<IImageImportService, ImageImportService>();
         services.AddSingleton<IAutosaveService, AutosaveService>();
         services.AddSingleton<IFileDialogService, FileDialogService>();
         services.AddSingleton<IClipboardService, ClipboardService>();

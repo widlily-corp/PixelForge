@@ -69,10 +69,10 @@ public partial class App : Application
                             splash.Close();
                             AppLogger.LogInfo("UI", "Workspace ready and active.");
 
-                            // If a file argument was passed from Windows Explorer, open it now
+                            // If a file argument was passed from Windows Explorer, open it now (.pxproj or raster image)
                             if (!string.IsNullOrEmpty(initialFilePath) && mainWindow.DataContext is ViewModels.MainViewModel mainVm)
                             {
-                                await mainVm.OpenProjectFromFileAsync(initialFilePath);
+                                await mainVm.OpenFileFromPathAsync(initialFilePath);
                             }
 
                             // Silently register .pxproj Windows file association in background if needed

@@ -17,6 +17,14 @@ public interface IExportService
     Task ExportBmpAsync(PixelColor[] pixels, int width, int height, string filePath, int scale = 1, CancellationToken cancellationToken = default);
     Task ExportBmpAsync(PixelColor[] pixels, int width, int height, Stream destinationStream, int scale = 1, CancellationToken cancellationToken = default);
 
+    Task ExportJpegAsync(PixelCanvas canvas, string filePath, int scale = 1, int quality = 95, CancellationToken cancellationToken = default);
+    Task ExportJpegAsync(PixelColor[] pixels, int width, int height, string filePath, int scale = 1, int quality = 95, CancellationToken cancellationToken = default);
+    Task ExportJpegAsync(PixelColor[] pixels, int width, int height, Stream destinationStream, int scale = 1, int quality = 95, CancellationToken cancellationToken = default);
+
+    Task ExportWebpAsync(PixelCanvas canvas, string filePath, int scale = 1, int quality = 100, CancellationToken cancellationToken = default);
+    Task ExportWebpAsync(PixelColor[] pixels, int width, int height, string filePath, int scale = 1, int quality = 100, CancellationToken cancellationToken = default);
+    Task ExportWebpAsync(PixelColor[] pixels, int width, int height, Stream destinationStream, int scale = 1, int quality = 100, CancellationToken cancellationToken = default);
+
     Task ExportGifAsync(PixelCanvas canvas, string filePath, int scale = 1, CancellationToken cancellationToken = default);
     Task ExportGifAsync(PixelCanvas canvas, Stream destinationStream, int scale = 1, CancellationToken cancellationToken = default);
 

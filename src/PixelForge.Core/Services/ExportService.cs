@@ -134,6 +134,134 @@ public class ExportService : IExportService
         }
     }
 
+    public Task ExportJpegAsync(PixelCanvas canvas, string filePath, int scale = 1, int quality = 95, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(canvas);
+        var composite = canvas.GetCompositePixels();
+        return ExportJpegAsync(composite, canvas.Width, canvas.Height, filePath, scale, quality, cancellationToken);
+    }
+
+    public async Task ExportJpegAsync(
+        PixelColor[] pixels,
+        int width,
+        int height,
+        string filePath,
+        int scale = 1,
+        int quality = 95,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(pixels);
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            throw new ArgumentException("File path cannot be null or empty.", nameof(filePath));
+        }
+
+        ValidateDimensions(width, height, scale, pixels.Length);
+
+        await WriteFileTransactionallyAsync(
+            filePath,
+            (fs, ct) => ExportJpegAsync(pixels, width, height, fs, scale, quality, ct),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task ExportJpegAsync(
+        PixelColor[] pixels,
+        int width,
+        int height,
+        Stream destinationStream,
+        int scale = 1,
+        int quality = 95,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(pixels);
+        ArgumentNullException.ThrowIfNull(destinationStream);
+        ValidateDimensions(width, height, scale, pixels.Length);
+        int clampedQuality = Math.Clamp(quality, 1, 100);
+
+        var (scaledPixels, scaledWidth, scaledHeight, isRented) = ApplyNearestNeighborScale(pixels, width, height, scale);
+        int pixelCount = checked(scaledWidth * scaledHeight);
+        var opaquePixels = ArrayPool<PixelColor>.Shared.Rent(pixelCount);
+
+        try
+        {
+            FlattenOntoOpaqueBackground(scaledPixels.AsSpan(0, pixelCount), opaquePixels.AsSpan(0, pixelCount), PixelColor.White);
+            using var encoded = EncodeToRasterData(opaquePixels.AsSpan(0, pixelCount), scaledWidth, scaledHeight, SKEncodedImageFormat.Jpeg, clampedQuality);
+            await using var skStream = encoded.AsStream();
+            await skStream.CopyToAsync(destinationStream, cancellationToken).ConfigureAwait(false);
+            await destinationStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            ArrayPool<PixelColor>.Shared.Return(opaquePixels);
+            if (isRented)
+            {
+                ArrayPool<PixelColor>.Shared.Return(scaledPixels);
+            }
+        }
+    }
+
+    public Task ExportWebpAsync(PixelCanvas canvas, string filePath, int scale = 1, int quality = 100, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(canvas);
+        var composite = canvas.GetCompositePixels();
+        return ExportWebpAsync(composite, canvas.Width, canvas.Height, filePath, scale, quality, cancellationToken);
+    }
+
+    public async Task ExportWebpAsync(
+        PixelColor[] pixels,
+        int width,
+        int height,
+        string filePath,
+        int scale = 1,
+        int quality = 100,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(pixels);
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            throw new ArgumentException("File path cannot be null or empty.", nameof(filePath));
+        }
+
+        ValidateDimensions(width, height, scale, pixels.Length);
+
+        await WriteFileTransactionallyAsync(
+            filePath,
+            (fs, ct) => ExportWebpAsync(pixels, width, height, fs, scale, quality, ct),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task ExportWebpAsync(
+        PixelColor[] pixels,
+        int width,
+        int height,
+        Stream destinationStream,
+        int scale = 1,
+        int quality = 100,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(pixels);
+        ArgumentNullException.ThrowIfNull(destinationStream);
+        ValidateDimensions(width, height, scale, pixels.Length);
+        int clampedQuality = Math.Clamp(quality, 1, 100);
+
+        var (scaledPixels, scaledWidth, scaledHeight, isRented) = ApplyNearestNeighborScale(pixels, width, height, scale);
+        try
+        {
+            int pixelCount = checked(scaledWidth * scaledHeight);
+            using var encoded = EncodeToRasterData(scaledPixels.AsSpan(0, pixelCount), scaledWidth, scaledHeight, SKEncodedImageFormat.Webp, clampedQuality);
+            await using var skStream = encoded.AsStream();
+            await skStream.CopyToAsync(destinationStream, cancellationToken).ConfigureAwait(false);
+            await destinationStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (isRented)
+            {
+                ArrayPool<PixelColor>.Shared.Return(scaledPixels);
+            }
+        }
+    }
+
     public async Task ExportGifAsync(PixelCanvas canvas, string filePath, int scale = 1, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(canvas);
@@ -474,6 +602,14 @@ public class ExportService : IExportService
     }
 
     private static SKData EncodeToPngData(ReadOnlySpan<PixelColor> pixels, int scaledWidth, int scaledHeight)
+        => EncodeToRasterData(pixels, scaledWidth, scaledHeight, SKEncodedImageFormat.Png, 100);
+
+    private static SKData EncodeToRasterData(
+        ReadOnlySpan<PixelColor> pixels,
+        int scaledWidth,
+        int scaledHeight,
+        SKEncodedImageFormat format,
+        int quality)
     {
         var info = new SKImageInfo(scaledWidth, scaledHeight, SKColorType.Rgba8888, SKAlphaType.Unpremul);
         ReadOnlySpan<byte> byteSpan = MemoryMarshal.AsBytes(pixels);
@@ -485,13 +621,40 @@ public class ExportService : IExportService
             throw new InvalidOperationException("Failed to create Skia image from pixel buffer.");
         }
 
-        var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
+        var encoded = image.Encode(format, quality);
         if (encoded == null)
         {
-            throw new InvalidOperationException("Failed to encode image to PNG.");
+            throw new InvalidOperationException($"Failed to encode image to {format}.");
         }
 
         return encoded;
+    }
+
+    private static void FlattenOntoOpaqueBackground(
+        ReadOnlySpan<PixelColor> source,
+        Span<PixelColor> destination,
+        PixelColor background)
+    {
+        for (int i = 0; i < source.Length; i++)
+        {
+            PixelColor src = source[i];
+            if (src.A == 255)
+            {
+                destination[i] = src;
+            }
+            else if (src.A == 0)
+            {
+                destination[i] = new PixelColor(background.R, background.G, background.B, 255);
+            }
+            else
+            {
+                int invA = 255 - src.A;
+                byte r = (byte)((src.R * src.A + background.R * invA + 127) / 255);
+                byte g = (byte)((src.G * src.A + background.G * invA + 127) / 255);
+                byte b = (byte)((src.B * src.A + background.B * invA + 127) / 255);
+                destination[i] = new PixelColor(r, g, b, 255);
+            }
+        }
     }
 
     private static SKData? TryEncodeToBmpData(ReadOnlySpan<PixelColor> pixels, int scaledWidth, int scaledHeight)

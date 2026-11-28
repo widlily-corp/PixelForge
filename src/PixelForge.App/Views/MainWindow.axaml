@@ -509,6 +509,8 @@
                 <MenuItem Header="{Binding Loc[Menu_File]}">
                     <MenuItem Name="MenuNew" Header="{Binding Loc[Menu_New]}" InputGesture="Ctrl+N" />
                     <MenuItem Header="{Binding Loc[Menu_Open]}" InputGesture="Ctrl+O" Command="{Binding OpenProjectCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_OpenImage]}" InputGesture="Ctrl+Shift+O" Command="{Binding OpenImageCommand}" />
+                    <MenuItem Header="{Binding Loc[Menu_ImportLayer]}" InputGesture="Ctrl+Alt+O" Command="{Binding ImportImageAsLayerCommand}" />
                     <MenuItem Name="MenuRecentFiles" Header="{Binding Loc[Menu_RecentFiles]}" />
                     <MenuItem Header="{Binding Loc[Menu_Save]}" InputGesture="Ctrl+S" Command="{Binding SaveProjectCommand}" />
                     <MenuItem Header="{Binding Loc[Menu_SaveAs]}" InputGesture="Ctrl+Shift+S" Command="{Binding SaveProjectAsCommand}" />
@@ -565,6 +567,7 @@
                     <Separator />
                     <MenuItem Header="{Binding Loc[Menu_ReferenceImage]}">
                         <MenuItem Header="{Binding Loc[Menu_LoadReference]}" Command="{Binding LoadReferenceImageCommand}" />
+                        <MenuItem Header="{Binding Loc[Menu_ConvertReferenceToLayer]}" Command="{Binding ConvertReferenceToLayerCommand}" />
                         <MenuItem Header="{Binding Loc[Menu_ToggleReference]}" Command="{Binding CanvasViewModel.ToggleReferenceVisibilityCommand}" />
                         <MenuItem Header="{Binding Loc[Menu_ClearReference]}" Command="{Binding ClearReferenceImageCommand}" />
                     </MenuItem>
@@ -1348,6 +1351,12 @@
                                                     ToolTip.Tip="{Binding Loc[Ref_LoadTip]}" Padding="4"
                                                     AutomationProperties.Name="{Binding Loc[Ref_LoadTip]}">
                                                 <PathIcon Data="{DynamicResource IconFolderOpen}" Width="12" Height="12" Foreground="{DynamicResource TextPrimaryBrush}" />
+                                            </Button>
+                                            <Button Classes="action-btn" Command="{Binding ConvertReferenceToLayerCommand}"
+                                                    ToolTip.Tip="{Binding Loc[Ref_ToLayerTip]}" Padding="4"
+                                                    AutomationProperties.Name="{Binding Loc[Ref_ToLayerTip]}"
+                                                    IsEnabled="{Binding CanvasViewModel.ReferenceOverlay.HasImage}">
+                                                <PathIcon Data="{DynamicResource IconLayers}" Width="12" Height="12" Foreground="{DynamicResource AccentPrimaryBrush}" />
                                             </Button>
                                             <Button Classes="action-btn" Command="{Binding ClearReferenceImageCommand}"
                                                     ToolTip.Tip="{Binding Loc[Ref_ClearTip]}" Padding="4"

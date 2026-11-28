@@ -1,0 +1,90 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:loc="using:PixelForge.Core.Localization"
+        x:Class="PixelForge.App.Views.ImageImportDialog"
+        Title="{Binding Loc[Dlg_ImageImportTitle]}"
+        Width="420"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource SurfaceBaseBrush}">
+
+    <Window.DataContext>
+        <loc:LocalizationService />
+    </Window.DataContext>
+
+    <Border Padding="20">
+        <StackPanel Spacing="14">
+            <StackPanel Spacing="4">
+                <TextBlock Text="{Binding Loc[Dlg_ImageImportHeader]}" FontSize="17" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}" />
+                <TextBlock Name="SourceInfoText" FontSize="12"
+                           Foreground="{DynamicResource TextSecondaryBrush}" />
+            </StackPanel>
+
+            <!-- 1:1 Original Mode -->
+            <Border Background="{DynamicResource SurfaceCardBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
+                    CornerRadius="6" Padding="12,10">
+                <StackPanel Spacing="4">
+                    <RadioButton Name="OriginalModeRadio" GroupName="ImportScaleMode"
+                                 Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="Medium" />
+                    <TextBlock Name="OriginalModeHintText" FontSize="11" Margin="24,0,0,0" TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextMutedBrush}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Scale for Pixel Art Mode -->
+            <Border Background="{DynamicResource SurfaceCardBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
+                    CornerRadius="6" Padding="12,10">
+                <StackPanel Spacing="10">
+                    <RadioButton Name="ScaleModeRadio" GroupName="ImportScaleMode"
+                                 Content="{Binding Loc[Dlg_ImageImportScaleMode]}"
+                                 Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="Medium" />
+
+                    <Grid ColumnDefinitions="*,12,*" RowDefinitions="Auto,Auto" Margin="24,0,0,0">
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="{Binding Loc[Dlg_NewCanvasWidth]}"
+                                   FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                        <NumericUpDown Name="WidthInput" Grid.Row="1" Grid.Column="0" Minimum="1" Maximum="4096"
+                                       FormatString="0" Increment="8"
+                                       AutomationProperties.Name="{Binding Loc[Dlg_NewCanvasWidth]}" />
+
+                        <TextBlock Grid.Row="0" Grid.Column="2" Text="{Binding Loc[Dlg_NewCanvasHeight]}"
+                                   FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4" />
+                        <NumericUpDown Name="HeightInput" Grid.Row="1" Grid.Column="2" Minimum="1" Maximum="4096"
+                                       FormatString="0" Increment="8"
+                                       AutomationProperties.Name="{Binding Loc[Dlg_NewCanvasHeight]}" />
+                    </Grid>
+
+                    <CheckBox Name="KeepAspectCheckBox" Margin="24,0,0,0" IsChecked="True"
+                              Content="{Binding Loc[Dlg_ImageImportKeepAspect]}"
+                              Foreground="{DynamicResource TextPrimaryBrush}" FontSize="12" />
+
+                    <StackPanel Margin="24,0,0,0" Spacing="4">
+                        <TextBlock Text="{Binding Loc[Dlg_ImageImportAlgorithm]}" FontSize="11"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" />
+                        <ComboBox Name="ResampleCombo" SelectedIndex="0" HorizontalAlignment="Stretch"
+                                  AutomationProperties.Name="{Binding Loc[Dlg_ImageImportAlgorithm]}">
+                            <ComboBoxItem Content="{Binding Loc[Dlg_ImageImportNearest]}" />
+                            <ComboBoxItem Content="{Binding Loc[Dlg_ImageImportSmooth]}" />
+                        </ComboBox>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Action Buttons -->
+            <Grid ColumnDefinitions="*,Auto,8,Auto" Margin="0,4,0,0">
+                <Button Name="CancelButton" Grid.Column="1" Content="{Binding Loc[Dialog_Cancel]}"
+                        IsCancel="True" Padding="14,7" CornerRadius="6"
+                        Background="Transparent" Foreground="{DynamicResource TextSecondaryBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
+                        AutomationProperties.Name="{Binding Loc[Dialog_Cancel]}" />
+                <Button Name="ConfirmButton" Grid.Column="3" Content="{Binding Loc[Dlg_ImageImportConfirm]}"
+                        IsDefault="True" Padding="16,7" CornerRadius="6" FontWeight="SemiBold"
+                        Background="{DynamicResource AccentPrimaryBrush}" Foreground="{DynamicResource TextOnAccentBrush}"
+                        AutomationProperties.Name="{Binding Loc[Dlg_ImageImportConfirm]}" />
+            </Grid>
+        </StackPanel>
+    </Border>
+</Window>

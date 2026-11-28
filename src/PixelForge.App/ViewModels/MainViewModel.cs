@@ -69,6 +69,9 @@ public partial class MainViewModel : ViewModelBase
     // Forwarded coordinator/effect/update commands for concise XAML bindings
     public IAsyncRelayCommand CreateNewProjectCommand => FileCoordinator.CreateNewProjectCommand;
     public IAsyncRelayCommand OpenProjectCommand => FileCoordinator.OpenProjectCommand;
+    public IAsyncRelayCommand OpenImageCommand => FileCoordinator.OpenImageCommand;
+    public IAsyncRelayCommand ImportImageAsLayerCommand => FileCoordinator.ImportImageAsLayerCommand;
+    public IAsyncRelayCommand ConvertReferenceToLayerCommand => FileCoordinator.ConvertReferenceToLayerCommand;
     public IAsyncRelayCommand<string> OpenRecentProjectCommand => FileCoordinator.OpenRecentProjectCommand;
     public IRelayCommand ClearRecentProjectsCommand => FileCoordinator.ClearRecentProjectsCommand;
     public IAsyncRelayCommand LoadReferenceImageCommand => FileCoordinator.LoadReferenceImageCommand;
@@ -133,7 +136,8 @@ public partial class MainViewModel : ViewModelBase
         ThemeService themeService,
         UndoRedoService undoRedoService,
         AppSettingsService? appSettingsService = null,
-        IPlaybackService? playbackService = null)
+        IPlaybackService? playbackService = null,
+        IImageImportService? imageImportService = null)
     {
         ArgumentNullException.ThrowIfNull(projectService);
         ArgumentNullException.ThrowIfNull(exportService);
@@ -172,7 +176,16 @@ public partial class MainViewModel : ViewModelBase
 
         LayerViewModel = new LayerViewModel(canvas, _undoRedoService);
         PaletteViewModel = new PaletteViewModel();
-        HistoryViewModel = new HistoryViewModel(_undoRedoService);
+        HistoryViewModel = new HistoryViewModel(_undoRedoService)
+        {
+            BeforeUndoRedo = () =>
+            {
+                if (ToolViewModel.TransformTool.ActiveSession != null && ToolViewModel.ToolContext != null)
+                {
+                    ToolViewModel.TransformTool.Cancel(ToolViewModel.ToolContext);
+                }
+            }
+        };
         TimelineViewModel = new TimelineViewModel(CanvasViewModel, _playbackService, _undoRedoService, exportService, fileDialogService);
         EffectsViewModel = new CanvasEffectsViewModel(CanvasViewModel, LayerViewModel, PaletteViewModel, ToolViewModel, _undoRedoService, clipboardService);
         FileCoordinator = new FileProjectCoordinator(
@@ -187,7 +200,8 @@ public partial class MainViewModel : ViewModelBase
             PaletteViewModel,
             TimelineViewModel,
             ToolViewModel,
-            EffectsViewModel);
+            EffectsViewModel,
+            imageImportService);
         UpdateViewModel = new UpdateViewModel(updateService);
 
         TimelineViewModel.StatusRequested += OnSubViewModelStatusRequested;
@@ -287,6 +301,12 @@ public partial class MainViewModel : ViewModelBase
     public Task<bool> ConfirmDiscardOrSaveAsync() => FileCoordinator.ConfirmDiscardOrSaveAsync();
     public Task OpenProjectAsync() => FileCoordinator.OpenProjectAsync();
     public Task OpenProjectFromFileAsync(string filePath) => FileCoordinator.OpenProjectFromFileAsync(filePath);
+    public Task OpenImageAsync() => FileCoordinator.OpenImageAsync();
+    public Task OpenImageFromFileAsync(string filePath) => FileCoordinator.OpenImageFromFileAsync(filePath);
+    public Task OpenFileFromPathAsync(string filePath) => FileCoordinator.OpenFileFromPathAsync(filePath);
+    public Task ImportImageAsLayerAsync() => FileCoordinator.ImportImageAsLayerAsync();
+    public Task ImportImageAsLayerFromFileAsync(string filePath) => FileCoordinator.ImportImageAsLayerFromFileAsync(filePath);
+    public Task ConvertReferenceToLayerAsync() => FileCoordinator.ConvertReferenceToLayerAsync();
     public Task OpenRecentProjectAsync(string filePath) => FileCoordinator.OpenRecentProjectAsync(filePath);
     public void ClearRecentProjects() => FileCoordinator.ClearRecentProjects();
     public Task LoadReferenceImageAsync() => FileCoordinator.LoadReferenceImageAsync();

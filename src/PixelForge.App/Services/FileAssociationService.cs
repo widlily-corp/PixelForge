@@ -72,6 +72,11 @@ public static class FileAssociationService
 
                 using var suppKey = appKey.CreateSubKey("SupportedTypes");
                 suppKey.SetValue(Extension, string.Empty);
+                suppKey.SetValue(".png", string.Empty);
+                suppKey.SetValue(".jpg", string.Empty);
+                suppKey.SetValue(".jpeg", string.Empty);
+                suppKey.SetValue(".bmp", string.Empty);
+                suppKey.SetValue(".webp", string.Empty);
 
                 using var appCmdKey = appKey.CreateSubKey(@"shell\open\command");
                 appCmdKey.SetValue(string.Empty, commandValue);
@@ -157,8 +162,14 @@ public static class FileAssociationService
             using var cmdKey = Registry.CurrentUser.OpenSubKey(@"Software\Classes\" + ProgId + @"\shell\open\command");
             var registeredCommand = cmdKey?.GetValue(string.Empty) as string;
             var expectedCommand = $"\"{exePath}\" \"%1\"";
+            if (!string.Equals(registeredCommand, expectedCommand, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
 
-            return string.Equals(registeredCommand, expectedCommand, StringComparison.OrdinalIgnoreCase);
+            var exeName = Path.GetFileName(exePath);
+            using var suppKey = Registry.CurrentUser.OpenSubKey($@"Software\Classes\Applications\{exeName}\SupportedTypes");
+            return suppKey?.GetValue(".png") != null;
         }
         catch
         {

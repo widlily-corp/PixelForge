@@ -28,6 +28,11 @@ public partial class HistoryViewModel : ViewModelBase
     public UndoRedoService Service => _undoRedoService;
 
     /// <summary>
+    /// Optional hook invoked right before executing Undo or Redo so active floating tool sessions can be reset cleanly.
+    /// </summary>
+    public Action? BeforeUndoRedo { get; set; }
+
+    /// <summary>
     /// Event forwarded when any command is executed, undone, redone, or cleared.
     /// </summary>
     public event Action? HistoryChanged;
@@ -58,6 +63,7 @@ public partial class HistoryViewModel : ViewModelBase
             _disposed = true;
             _undoRedoService.PropertyChanged -= OnUndoRedoServicePropertyChanged;
             _undoRedoService.HistoryChanged -= OnUndoRedoServiceHistoryChanged;
+            BeforeUndoRedo = null;
         }
 
         base.Dispose(disposing);
@@ -85,12 +91,14 @@ public partial class HistoryViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(CanUndo))]
     public void Undo()
     {
+        BeforeUndoRedo?.Invoke();
         _undoRedoService.Undo();
     }
 
     [RelayCommand(CanExecute = nameof(CanRedo))]
     public void Redo()
     {
+        BeforeUndoRedo?.Invoke();
         _undoRedoService.Redo();
     }
 

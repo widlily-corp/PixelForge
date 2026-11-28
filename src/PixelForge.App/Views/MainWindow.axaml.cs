@@ -18,6 +18,7 @@ using PixelForge.App.Utils;
 using PixelForge.App.ViewModels;
 using PixelForge.Core.Localization;
 using PixelForge.Core.Models;
+using PixelForge.Core.Services;
 
 namespace PixelForge.App.Views;
 
@@ -101,6 +102,18 @@ public partial class MainWindow : Window
             {
                 _subscribedMainVm.FileCoordinator.ConfirmUnsavedChangesAsync = null;
             }
+            if (_subscribedMainVm.FileCoordinator.ConfigureImageImportAsync == ShowImageImportDialogAsync)
+            {
+                _subscribedMainVm.FileCoordinator.ConfigureImageImportAsync = null;
+            }
+            if (_subscribedMainVm.FileCoordinator.ResolveOversizedLayerImportAsync == ShowOversizedLayerDialogAsync)
+            {
+                _subscribedMainVm.FileCoordinator.ResolveOversizedLayerImportAsync = null;
+            }
+            if (_subscribedMainVm.FileCoordinator.ConfirmRasterSaveAsync == ShowRasterSaveDialogAsync)
+            {
+                _subscribedMainVm.FileCoordinator.ConfirmRasterSaveAsync = null;
+            }
             _subscribedMainVm = null;
         }
 
@@ -112,6 +125,9 @@ public partial class MainWindow : Window
             _subscribedMainVm.ShowColorRampRequested += OnShowColorRampRequested;
             _subscribedMainVm.ShowSettingsRequested += OnShowSettingsRequested;
             _subscribedMainVm.FileCoordinator.ConfirmUnsavedChangesAsync = ShowUnsavedChangesDialogAsync;
+            _subscribedMainVm.FileCoordinator.ConfigureImageImportAsync = ShowImageImportDialogAsync;
+            _subscribedMainVm.FileCoordinator.ResolveOversizedLayerImportAsync = ShowOversizedLayerDialogAsync;
+            _subscribedMainVm.FileCoordinator.ConfirmRasterSaveAsync = ShowRasterSaveDialogAsync;
             UpdateActiveToolHighlight();
         }
     }
@@ -370,6 +386,201 @@ public partial class MainWindow : Window
                         HorizontalAlignment = HorizontalAlignment.Right,
                         Spacing = 8,
                         Children = { cancelBtn, dontSaveBtn, saveBtn }
+                    }
+                }
+            }
+        };
+
+        await dialog.ShowDialog(this);
+        return result;
+    }
+
+    private Task<ImageImportOptions?> ShowImageImportDialogAsync(ImageMetadata meta)
+    {
+        var dialog = new ImageImportDialog(meta);
+        return dialog.ShowDialog<ImageImportOptions?>(this);
+    }
+
+    private async Task<LayerOversizeAction?> ShowOversizedLayerDialogAsync(int canvasW, int canvasH, int imgW, int imgH)
+    {
+        var loc = ViewModel?.Loc ?? LocalizationService.Instance;
+        LayerOversizeAction? result = null;
+
+        var dialog = new Window
+        {
+            Title = loc["Dlg_LayerOversizeTitle"],
+            Width = 460,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = ResourceBrushHelper.GetBrush(this, "SurfaceBaseBrush", new SolidColorBrush(Color.Parse("#1A1D27")))
+        };
+
+        var expandBtn = new Button
+        {
+            Content = loc["Dlg_LayerOversizeExpand"],
+            Padding = new Thickness(14, 7),
+            CornerRadius = new CornerRadius(6),
+            Background = ResourceBrushHelper.GetBrush(this, "AccentPrimaryBrush", Brushes.DodgerBlue),
+            Foreground = ResourceBrushHelper.GetBrush(this, "TextOnAccentBrush", Brushes.White),
+            FontWeight = FontWeight.SemiBold,
+            IsDefault = true
+        };
+        AutomationProperties.SetName(expandBtn, loc["Dlg_LayerOversizeExpand"]);
+
+        var fitBtn = new Button
+        {
+            Content = loc["Dlg_LayerOversizeFit"],
+            Padding = new Thickness(12, 7),
+            CornerRadius = new CornerRadius(6),
+            Background = ResourceBrushHelper.GetBrush(this, "SurfaceCardBrush", Brushes.DarkSlateGray),
+            Foreground = ResourceBrushHelper.GetBrush(this, "TextPrimaryBrush", Brushes.White),
+            BorderBrush = ResourceBrushHelper.GetBrush(this, "BorderSubtleBrush", Brushes.Gray),
+            BorderThickness = new Thickness(1)
+        };
+        AutomationProperties.SetName(fitBtn, loc["Dlg_LayerOversizeFit"]);
+
+        var keepBtn = new Button
+        {
+            Content = loc["Dlg_LayerOversizeKeep"],
+            Padding = new Thickness(12, 7),
+            CornerRadius = new CornerRadius(6),
+            Background = ResourceBrushHelper.GetBrush(this, "SurfaceCardBrush", Brushes.DarkSlateGray),
+            Foreground = ResourceBrushHelper.GetBrush(this, "TextPrimaryBrush", Brushes.White),
+            BorderBrush = ResourceBrushHelper.GetBrush(this, "BorderSubtleBrush", Brushes.Gray),
+            BorderThickness = new Thickness(1)
+        };
+        AutomationProperties.SetName(keepBtn, loc["Dlg_LayerOversizeKeep"]);
+
+        var cancelBtn = new Button
+        {
+            Content = loc["Dialog_Cancel"],
+            Padding = new Thickness(12, 7),
+            CornerRadius = new CornerRadius(6),
+            Background = Brushes.Transparent,
+            Foreground = ResourceBrushHelper.GetBrush(this, "TextSecondaryBrush", Brushes.LightGray),
+            BorderBrush = ResourceBrushHelper.GetBrush(this, "BorderSubtleBrush", Brushes.Gray),
+            BorderThickness = new Thickness(1),
+            IsCancel = true
+        };
+        AutomationProperties.SetName(cancelBtn, loc["Dialog_Cancel"]);
+
+        expandBtn.Click += (_, _) => { result = LayerOversizeAction.ExpandCanvas; dialog.Close(); };
+        fitBtn.Click += (_, _) => { result = LayerOversizeAction.FitToCanvas; dialog.Close(); };
+        keepBtn.Click += (_, _) => { result = LayerOversizeAction.KeepOriginalBounds; dialog.Close(); };
+        cancelBtn.Click += (_, _) => { result = null; dialog.Close(); };
+
+        dialog.Content = new Border
+        {
+            Padding = new Thickness(20),
+            Child = new StackPanel
+            {
+                Spacing = 16,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = loc.Format("Dlg_LayerOversizeMessage", imgW, imgH, canvasW, canvasH),
+                        FontSize = 13,
+                        TextWrapping = TextWrapping.Wrap,
+                        Foreground = ResourceBrushHelper.GetBrush(this, "TextPrimaryBrush", Brushes.White)
+                    },
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        Spacing = 8,
+                        Children = { cancelBtn, keepBtn, fitBtn, expandBtn }
+                    }
+                }
+            }
+        };
+
+        await dialog.ShowDialog(this);
+        return result;
+    }
+
+    private async Task<RasterSaveChoice> ShowRasterSaveDialogAsync(RasterSaveWarningReason reason, string fileName)
+    {
+        var loc = ViewModel?.Loc ?? LocalizationService.Instance;
+        var result = RasterSaveChoice.Cancel;
+
+        string messageKey = reason == RasterSaveWarningReason.MultiLayerOrAnimated
+            ? "Dlg_RasterSaveMultiLayerMsg"
+            : "Dlg_RasterSaveLossyMsg";
+
+        var dialog = new Window
+        {
+            Title = loc["Dlg_RasterSaveTitle"],
+            Width = 460,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = ResourceBrushHelper.GetBrush(this, "SurfaceBaseBrush", new SolidColorBrush(Color.Parse("#1A1D27")))
+        };
+
+        var savePxProjBtn = new Button
+        {
+            Content = loc["Dlg_RasterSaveAsPxProj"],
+            Padding = new Thickness(14, 7),
+            CornerRadius = new CornerRadius(6),
+            Background = ResourceBrushHelper.GetBrush(this, "AccentPrimaryBrush", Brushes.DodgerBlue),
+            Foreground = ResourceBrushHelper.GetBrush(this, "TextOnAccentBrush", Brushes.White),
+            FontWeight = FontWeight.SemiBold,
+            IsDefault = true
+        };
+        AutomationProperties.SetName(savePxProjBtn, loc["Dlg_RasterSaveAsPxProj"]);
+
+        var flattenBtn = new Button
+        {
+            Content = loc["Dlg_RasterSaveFlatten"],
+            Padding = new Thickness(12, 7),
+            CornerRadius = new CornerRadius(6),
+            Background = ResourceBrushHelper.GetBrush(this, "SurfaceCardBrush", Brushes.DarkSlateGray),
+            Foreground = ResourceBrushHelper.GetBrush(this, "TextPrimaryBrush", Brushes.White),
+            BorderBrush = ResourceBrushHelper.GetBrush(this, "BorderSubtleBrush", Brushes.Gray),
+            BorderThickness = new Thickness(1)
+        };
+        AutomationProperties.SetName(flattenBtn, loc["Dlg_RasterSaveFlatten"]);
+
+        var cancelBtn = new Button
+        {
+            Content = loc["Dialog_Cancel"],
+            Padding = new Thickness(12, 7),
+            CornerRadius = new CornerRadius(6),
+            Background = Brushes.Transparent,
+            Foreground = ResourceBrushHelper.GetBrush(this, "TextSecondaryBrush", Brushes.LightGray),
+            BorderBrush = ResourceBrushHelper.GetBrush(this, "BorderSubtleBrush", Brushes.Gray),
+            BorderThickness = new Thickness(1),
+            IsCancel = true
+        };
+        AutomationProperties.SetName(cancelBtn, loc["Dialog_Cancel"]);
+
+        savePxProjBtn.Click += (_, _) => { result = RasterSaveChoice.SaveAsPxProj; dialog.Close(); };
+        flattenBtn.Click += (_, _) => { result = RasterSaveChoice.FlattenAndOverwrite; dialog.Close(); };
+        cancelBtn.Click += (_, _) => { result = RasterSaveChoice.Cancel; dialog.Close(); };
+
+        dialog.Content = new Border
+        {
+            Padding = new Thickness(20),
+            Child = new StackPanel
+            {
+                Spacing = 16,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = loc.Format(messageKey, fileName),
+                        FontSize = 13,
+                        TextWrapping = TextWrapping.Wrap,
+                        Foreground = ResourceBrushHelper.GetBrush(this, "TextPrimaryBrush", Brushes.White)
+                    },
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        Spacing = 8,
+                        Children = { cancelBtn, flattenBtn, savePxProjBtn }
                     }
                 }
             }
@@ -973,12 +1184,22 @@ public partial class MainWindow : Window
                 return;
             }
 
-            // Ctrl + Alt combinations (Canvas Resize)
-            if (ctrl && alt && (MatchesKey(e, Key.C, PhysicalKey.C, 'с') || MatchesKey(e, Key.R, PhysicalKey.R, 'к')))
+            // Ctrl + Alt combinations (Canvas Resize, Import Image as Layer)
+            if (ctrl && alt)
             {
-                e.Handled = true;
-                OnResizeCanvasClick(this, new RoutedEventArgs());
-                return;
+                if (MatchesKey(e, Key.C, PhysicalKey.C, 'с') || MatchesKey(e, Key.R, PhysicalKey.R, 'к'))
+                {
+                    e.Handled = true;
+                    OnResizeCanvasClick(this, new RoutedEventArgs());
+                    return;
+                }
+
+                if (MatchesKey(e, Key.O, PhysicalKey.O, 'щ'))
+                {
+                    e.Handled = true;
+                    await ViewModel.ImportImageAsLayerAsync();
+                    return;
+                }
             }
 
             // Ctrl + Shift + N: New Layer
@@ -999,7 +1220,14 @@ public partial class MainWindow : Window
                 else if (MatchesKey(e, Key.O, PhysicalKey.O, 'щ'))
                 {
                     e.Handled = true;
-                    await ViewModel.OpenProjectAsync();
+                    if (shift)
+                    {
+                        await ViewModel.OpenImageAsync();
+                    }
+                    else
+                    {
+                        await ViewModel.OpenProjectAsync();
+                    }
                 }
                 else if (MatchesKey(e, Key.S, PhysicalKey.S, 'ы'))
                 {

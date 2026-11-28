@@ -136,3 +136,88 @@ public class RotateFloatingSelectionCommand : IUndoableCommand
         _onChanged?.Invoke();
     }
 }
+
+/// <summary>
+/// Reversible command that replaces the active selection with a floating pixel region (e.g., layer import or clipboard paste).
+/// </summary>
+public class SetFloatingSelectionCommand : IUndoableCommand
+{
+    private readonly SelectionModel _selection;
+    private readonly SKRectI _newBounds;
+    private readonly PixelColor[] _newPixels;
+    private readonly bool[]? _newMask;
+    private readonly SKRectI _oldBounds;
+    private readonly PixelColor[] _oldPixels;
+    private readonly bool[]? _oldMask;
+    private readonly bool _oldIsActive;
+    private readonly bool _oldIsFloating;
+    private readonly int _oldOffsetX;
+    private readonly int _oldOffsetY;
+    private readonly Action? _onChanged;
+
+    public string Description { get; }
+
+    public SetFloatingSelectionCommand(
+        SelectionModel selection,
+        SKRectI bounds,
+        PixelColor[] pixels,
+        bool[]? mask = null,
+        string description = "Place Floating Selection",
+        Action? onChanged = null)
+    {
+        _selection = selection ?? throw new ArgumentNullException(nameof(selection));
+        ArgumentNullException.ThrowIfNull(pixels);
+
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(bounds), "Selection bounds must have positive width and height.");
+        }
+
+        int expected = checked(bounds.Width * bounds.Height);
+        if (pixels.Length != expected)
+        {
+            throw new ArgumentException("Pixel buffer length must match selection bounds.", nameof(pixels));
+        }
+
+        if (mask != null && mask.Length != expected)
+        {
+            throw new ArgumentException("Selection mask length must match selection bounds.", nameof(mask));
+        }
+
+        Description = string.IsNullOrWhiteSpace(description) ? "Place Floating Selection" : description;
+        _newBounds = bounds;
+        _newPixels = (PixelColor[])pixels.Clone();
+        _newMask = mask != null ? (bool[])mask.Clone() : null;
+        _onChanged = onChanged;
+
+        _oldBounds = selection.Bounds;
+        _oldPixels = selection.Pixels.Length > 0 ? (PixelColor[])selection.Pixels.Clone() : Array.Empty<PixelColor>();
+        _oldMask = selection.Mask != null ? (bool[])selection.Mask.Clone() : null;
+        _oldIsActive = selection.IsActive;
+        _oldIsFloating = selection.IsFloating;
+        _oldOffsetX = selection.OffsetX;
+        _oldOffsetY = selection.OffsetY;
+    }
+
+    public void Execute()
+    {
+        _selection.Select(
+            _newBounds,
+            (PixelColor[])_newPixels.Clone(),
+            _newMask != null ? (bool[])_newMask.Clone() : null);
+        _selection.IsFloating = true;
+        _onChanged?.Invoke();
+    }
+
+    public void Undo()
+    {
+        _selection.Bounds = _oldBounds;
+        _selection.Pixels = _oldPixels.Length > 0 ? (PixelColor[])_oldPixels.Clone() : Array.Empty<PixelColor>();
+        _selection.Mask = _oldMask != null ? (bool[])_oldMask.Clone() : null;
+        _selection.IsActive = _oldIsActive;
+        _selection.IsFloating = _oldIsFloating;
+        _selection.OffsetX = _oldOffsetX;
+        _selection.OffsetY = _oldOffsetY;
+        _onChanged?.Invoke();
+    }
+}
