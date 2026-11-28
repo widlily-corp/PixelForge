@@ -1,9 +1,9 @@
 {
-    "version":  "0.3.1",
-    "releaseNotes":  "PixelForge v0.3.1: Stability, performance, security, and UI/UX release: unified ITool canvas routing with OnCanceled, multi-frame rotation/resize history and alpha-lock fixes, zero-alloc RotSprite and tiled preview rendering, HTTPS + SHA-256 OTA verification, faster bootstrap, Light Theme WCAG AA contrast, and full keyboard/a11y polish (928 tests passing).",
-    "downloadUrl":  "https://github.com/widlily-corp/PixelForge/releases/download/v0.3.1/PixelForge_0.3.1_x64-setup.exe",
-    "sha256":  "b81826ca74c67292648d10d7758a90a7b6b966fcc110f1edbe5f92411945ab1f",
-    "installerSizeMb":  35.81,
-    "releaseDate":  "2026-11-27T18:12:12Z",
-    "pub_date":  "2026-11-27T18:12:12Z"
+  "version": "0.3.1",
+  "releaseNotes": "# Release Notes - PixelForge Windows v0.3.1\r\n\r\nStability, performance, security, and UI/UX release: unified ITool canvas routing with OnCanceled, multi-frame rotation/resize history and alpha-lock fixes, zero-alloc RotSprite and tiled preview rendering, HTTPS + SHA-256 OTA verification, faster bootstrap, Light Theme WCAG AA contrast, and full keyboard/a11y polish (928 tests passing).",
+  "downloadUrl": "https://github.com/widlily-corp/PixelForge/releases/download/v0.3.1/PixelForge_0.3.1_x64-setup.exe",
+  "sha256": "9131786c4ef1129e2a851a6d1753d166abd3a295f3680d1cb6e9b87eeef8fb6e",
+  "installerSizeMb": 35.86,
+  "releaseDate": "2026-11-28T04:56:15Z",
+  "pub_date": "2026-11-28T04:56:15Z"
 }
